@@ -1838,11 +1838,68 @@ h1 {
   background: #06090da8;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   justify-content: flex-start;
 }
 .top-overlay-sheet {
   width: 100%;
   box-shadow: 0 12px 28px #00000099;
+}
+.top-overlay-collapse {
+  margin: 0 max(10px, env(safe-area-inset-right)) 0 0;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 0 0 10px 10px;
+  border: 1px solid var(--signal);
+  border-top: none;
+  background: var(--signal);
+  color: var(--ink);
+  font: 700 11px var(--mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 6px 14px #00000088;
+}
+.top-overlay-collapse svg { width: 11px; height: 11px; }
+.top-overlay-collapse .app-fab-dot { background: var(--ink); }
+
+.mobile-portrait-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--edge);
+  background: var(--bay);
+  flex-shrink: 0;
+}
+.mobile-portrait-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+.mobile-portrait-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--signal);
+  color: var(--ink);
+  font: 800 11px var(--mono);
+  flex-shrink: 0;
+}
+.mobile-portrait-meta {
+  color: var(--quiet);
+  font: 500 11px var(--mono);
+  white-space: nowrap;
+}
+.app-fab-inline {
+  position: static;
+  box-shadow: none;
 }
 
 /* Icon-only folder chevron */
