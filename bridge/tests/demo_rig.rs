@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use gigkrew_bridge::{
     engine::MixerEngine,
-    protocol::{BridgeMode, ButtonId, LedState, RigCommand},
+    protocol::{BridgeMode, ButtonId, LedState, RigCommand, VpotRingMode, VpotSnapshot},
     transport::{MidiFrame, MidiTransport, TransportError, demo::DemoRigAdapter},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -14,13 +16,14 @@ fn drain(engine: &mut MixerEngine, rx: &mut UnboundedReceiver<MidiFrame>) -> Vec
     frames
 }
 
-fn press(transport: &dyn MidiTransport, engine: &mut MixerEngine, button: ButtonId) {
-    for frame in engine
-        .apply_command(RigCommand::Button { button }, 0)
-        .frames
-    {
+fn send(transport: &dyn MidiTransport, engine: &mut MixerEngine, command: RigCommand) {
+    for frame in engine.apply_command(command, 0).frames {
         transport.send(frame).unwrap();
     }
+}
+
+fn press(transport: &dyn MidiTransport, engine: &mut MixerEngine, button: ButtonId) {
+    send(transport, engine, RigCommand::Button { button });
 }
 
 #[test]
@@ -32,10 +35,10 @@ fn subscribing_delivers_a_complete_bank_and_master() {
     assert!(frames[0].starts_with(&[0xF0, 0, 0, 0x66, 0x14, 0x12, 0]));
     assert_eq!(frames[0].len(), 120);
     let snapshot = engine.snapshot();
-    assert_eq!(snapshot.strips[0].scribble_top, "Kick   ");
-    assert_eq!(snapshot.strips[7].scribble_top, "LeadVox");
-    assert_eq!(snapshot.strips[0].scribble_bottom, "DRUMS  ");
-    assert_eq!(snapshot.strips[0].select, LedState::On);
+    assert_eq!(snapshot.strips[0].scribble_top, "DRUMS  ");
+    assert_eq!(snapshot.strips[7].scribble_top, "Tracks ");
+    assert_eq!(snapshot.strips[0].scribble_bottom, "C      ");
+    assert_eq!(snapshot.strips[0].select, LedState::Off);
     assert_eq!(snapshot.navigation.bank_right, LedState::On);
     assert_eq!(snapshot.navigation.bank_left, LedState::Off);
     assert_eq!(snapshot.master.position, 12_287);
@@ -49,15 +52,18 @@ fn bank_and_channel_shifts_restore_track_state_and_stop_at_edges() {
     let mut engine = MixerEngine::new(BridgeMode::Demo);
     drain(&mut engine, &mut rx);
     press(transport, &mut engine, ButtonId::Mute { strip: 0 });
-    assert_eq!(drain(&mut engine, &mut rx), vec![vec![0x90, 0x10, 127]]);
+    assert_eq!(
+        drain(&mut engine, &mut rx),
+        [vec![0x90, 0x10, 127], vec![0xD0, 0]]
+    );
     assert_eq!(engine.snapshot().strips[0].mute, LedState::On);
     for (button, name) in [
-        (ButtonId::BankRight, "BgVox"),
-        (ButtonId::BankRight, "BgVox"),
-        (ButtonId::ChannelLeft, "LeadVox"),
-        (ButtonId::ChannelRight, "BgVox"),
-        (ButtonId::BankLeft, "Kick"),
-        (ButtonId::ChannelLeft, "Kick"),
+        (ButtonId::BankRight, "Keys"),
+        (ButtonId::BankRight, "Keys"),
+        (ButtonId::ChannelLeft, "Gtr R"),
+        (ButtonId::ChannelRight, "Keys"),
+        (ButtonId::BankLeft, "DRUMS"),
+        (ButtonId::ChannelLeft, "DRUMS"),
     ] {
         press(transport, &mut engine, button);
         drain(&mut engine, &mut rx);
@@ -123,5 +129,120 @@ fn demo_reconnect_replays_the_current_bank() {
         .unwrap();
     let mut engine = MixerEngine::new(BridgeMode::Demo);
     drain(&mut engine, &mut rx);
-    assert_eq!(engine.snapshot().strips[0].scribble_top, "Kick   ");
+    assert_eq!(engine.snapshot().strips[0].scribble_top, "DRUMS  ");
+}
+
+#[tokio::test(start_paused = true)]
+async fn select_retap_enters_drums_and_held_select_returns_to_the_root_bank() {
+    let demo = DemoRigAdapter::default();
+    let mut rx = demo.subscribe();
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    drain(&mut engine, &mut rx);
+    press(&demo, &mut engine, ButtonId::Select { strip: 0 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_top.trim(), "DRUMS");
+    assert_eq!(engine.snapshot().strips[0].select, LedState::On);
+    press(&demo, &mut engine, ButtonId::Select { strip: 0 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(
+        engine
+            .snapshot()
+            .strips
+            .map(|strip| strip.scribble_top.trim().to_owned()),
+        ["Kick", "Snare", "OH L", "OH R", "", "", "", ""]
+    );
+    assert_eq!(engine.snapshot().navigation.bank_right, LedState::Off);
+
+    send(
+        &demo,
+        &mut engine,
+        RigCommand::SelectPress {
+            strip: 2,
+            pressed: true,
+        },
+    );
+    tokio::time::advance(Duration::from_millis(500)).await;
+    send(
+        &demo,
+        &mut engine,
+        RigCommand::SelectPress {
+            strip: 2,
+            pressed: false,
+        },
+    );
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_top.trim(), "DRUMS");
+    assert_eq!(engine.snapshot().strips[0].select, LedState::On);
+}
+
+#[test]
+fn vpot_pan_turn_and_press_update_the_ring_and_scribble_cell() {
+    let demo = DemoRigAdapter::default();
+    let mut rx = demo.subscribe();
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    drain(&mut engine, &mut rx);
+    for (command, label, value, center_led) in [
+        (
+            RigCommand::VpotTurn {
+                strip: 1,
+                delta: -7,
+            },
+            "L35",
+            4,
+            false,
+        ),
+        (
+            RigCommand::VpotTurn {
+                strip: 1,
+                delta: 15,
+            },
+            "R40",
+            8,
+            false,
+        ),
+        (RigCommand::VpotPress { strip: 1 }, "C", 6, true),
+    ] {
+        send(&demo, &mut engine, command);
+        drain(&mut engine, &mut rx);
+        let strip = &engine.snapshot().strips[1];
+        assert_eq!(strip.scribble_bottom.trim(), label);
+        assert_eq!(
+            strip.vpot,
+            VpotSnapshot {
+                mode: VpotRingMode::BoostCut,
+                value,
+                center_led
+            }
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn demo_meters_animate_and_muted_strips_report_zero() {
+    let demo = DemoRigAdapter::default();
+    let mut rx = demo.subscribe();
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    drain(&mut engine, &mut rx);
+    let mut peaks = Vec::new();
+    for _ in 0..2 {
+        let frame = tokio::time::timeout(Duration::from_millis(100), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(engine.apply_midi(&frame, 0).meter_changed);
+        drain(&mut engine, &mut rx);
+        peaks.push(engine.snapshot().strips[0].meter.peak);
+    }
+    assert!(peaks.iter().all(|&peak| peak > 0));
+    assert_ne!(peaks[0], peaks[1]);
+    press(&demo, &mut engine, ButtonId::Mute { strip: 0 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].meter.peak, 0);
+    let frame = tokio::time::timeout(Duration::from_millis(100), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(frame, [0xD0, 0]);
+    drain(&mut engine, &mut rx);
+    assert!(engine.snapshot().strips[1].meter.peak > 0);
 }

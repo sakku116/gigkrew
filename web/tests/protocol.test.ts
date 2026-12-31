@@ -20,6 +20,19 @@ it('rejects wrong versions, out-of-range commands and incomplete snapshots', () 
   expect(parseCommand(JSON.stringify({ ...fixtures.commands[0], v: 'v2' }))).toBeNull();
   expect(parseCommand(JSON.stringify({ v: 'v1', type: 'fader_move', fader: 0, position: 16384 }))).toBeNull();
   expect(parseCommand(JSON.stringify({ v: 'v1', type: 'button', button: { kind: 'rec', strip: 8 } }))).toBeNull();
+  expect(parseCommand(JSON.stringify({ v: 'v1', type: 'vpot_turn', strip: 0, delta: 0 }))).toBeNull();
+  expect(parseCommand(JSON.stringify({ v: 'v1', type: 'vpot_turn', strip: 0, delta: 128 }))).toBeNull();
+  expect(parseCommand(JSON.stringify({ v: 'v1', type: 'vpot_press', strip: 8 }))).toBeNull();
+  expect(parseCommand(JSON.stringify({ v: 'v1', type: 'select_press', strip: 0, pressed: 1 }))).toBeNull();
   const event = fixtures.events[0];
   expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, strips: [] } }))).toBeNull();
+  const strips = event.snapshot!.strips.map(strip => ({ ...strip, vpot: { ...strip.vpot, value: 12 } }));
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, strips } }))).toBeNull();
+});
+
+it('rejects malformed meter arrays, including out-of-range peaks and non-boolean clips', () => {
+  const event = fixtures.events[2];
+  for (const invalid of [[], Array(8).fill({ peak: 13, clip: false }), Array(8).fill({ peak: 4, clip: 1 })]) {
+    expect(parseServerEvent(JSON.stringify({ ...event, meters: invalid }))).toBeNull();
+  }
 });

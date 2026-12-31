@@ -1,6 +1,9 @@
 use gigkrew_bridge::{
     engine::MixerEngine,
-    protocol::{BridgeMode, ButtonId, FADER_MAX, LedState, MASTER_FADER, RigCommand},
+    protocol::{
+        BridgeMode, ButtonId, FADER_MAX, LedState, MASTER_FADER, MeterSnapshot, RigCommand,
+        VpotRingMode, VpotSnapshot,
+    },
 };
 
 #[test]
@@ -138,6 +141,126 @@ fn note_bangs_and_led_states_cover_strip_and_navigation_buttons() {
         ],
         [LedState::Flash; 4]
     );
+}
+
+#[test]
+fn channel_pressure_updates_peaks_and_clip_without_changing_discrete_state() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    for peak in (0..=12).rev() {
+        let update = engine.apply_midi(&[0xD0, 0x70 | peak], 0);
+        assert!(update.meter_changed);
+        assert!(!update.state_changed);
+        assert_eq!(
+            engine.snapshot().strips[7].meter,
+            MeterSnapshot { peak, clip: false }
+        );
+    }
+    engine.apply_midi(&[0xD0, 0x7C], 0);
+    for (level, clip) in [(0xE, true), (0xF, false)] {
+        let update = engine.apply_midi(&[0xD0, 0x70 | level], 0);
+        assert!(update.meter_changed);
+        assert!(!update.state_changed);
+        assert_eq!(
+            engine.snapshot().strips[7].meter,
+            MeterSnapshot { peak: 12, clip }
+        );
+    }
+    for invalid in [&[0xD0, 0x7D][..], &[0xD0, 0x80], &[0xD0, 0, 0]] {
+        assert!(!engine.apply_midi(invalid, 0).meter_changed);
+    }
+}
+
+#[test]
+fn peak_decay_counts_300_ms_steps_since_last_peak_without_clearing_clip() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    engine.apply_midi(&[0xD0, 0x03], 0);
+    engine.apply_midi(&[0xD0, 0x0E], 100);
+    assert!(!engine.apply_midi(&[0xD0, 0x03], 200).meter_changed);
+    assert!(!engine.tick(499));
+    assert!(engine.tick(500));
+    assert_eq!(
+        engine.snapshot().strips[0].meter,
+        MeterSnapshot {
+            peak: 2,
+            clip: true
+        }
+    );
+    assert!(!engine.tick(799));
+    assert!(engine.tick(1_109));
+    assert_eq!(
+        engine.snapshot().strips[0].meter,
+        MeterSnapshot {
+            peak: 0,
+            clip: true
+        }
+    );
+    assert!(!engine.tick(2_000));
+}
+
+#[test]
+fn vpot_turn_push_and_select_hold_encode_mcu_at_the_strip() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    for (delta, value) in [(3, 3), (-2, 0x42), (127, 15), (-128, 0x4F)] {
+        assert_eq!(
+            engine
+                .apply_command(RigCommand::VpotTurn { strip: 7, delta }, 0)
+                .frames,
+            [vec![0xB0, 0x17, value]]
+        );
+    }
+    assert_eq!(
+        engine
+            .apply_command(RigCommand::VpotPress { strip: 7 }, 0)
+            .frames,
+        [vec![0x90, 0x27, 127], vec![0x90, 0x27, 0]]
+    );
+    for (pressed, velocity) in [(true, 127), (false, 0)] {
+        assert_eq!(
+            engine
+                .apply_command(RigCommand::SelectPress { strip: 7, pressed }, 0)
+                .frames,
+            [vec![0x90, 0x1F, velocity]]
+        );
+    }
+    for invalid in [
+        RigCommand::VpotTurn { strip: 8, delta: 1 },
+        RigCommand::VpotTurn { strip: 0, delta: 0 },
+        RigCommand::VpotPress { strip: 8 },
+        RigCommand::SelectPress {
+            strip: 8,
+            pressed: true,
+        },
+    ] {
+        assert!(engine.apply_command(invalid, 0).frames.is_empty());
+    }
+}
+
+#[test]
+fn ring_feedback_decodes_all_modes_and_the_independent_center_led() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    for (mode, bits) in [
+        (VpotRingMode::Single, 0),
+        (VpotRingMode::BoostCut, 0x10),
+        (VpotRingMode::Wrap, 0x20),
+        (VpotRingMode::Spread, 0x30),
+    ] {
+        for (center_led, center_bit) in [(false, 0), (true, 0x40)] {
+            let frame = [0xB0, 0x34, bits | center_bit | 11];
+            assert!(engine.apply_midi(&frame, 0).state_changed);
+            assert!(!engine.apply_midi(&frame, 0).state_changed);
+            assert_eq!(
+                engine.snapshot().strips[4].vpot,
+                VpotSnapshot {
+                    mode,
+                    value: 11,
+                    center_led
+                }
+            );
+        }
+    }
+    assert!(engine.apply_midi(&[0xB0, 0x34, 0x00], 0).state_changed);
+    assert_eq!(engine.snapshot().strips[4].vpot, VpotSnapshot::default());
+    assert!(!engine.apply_midi(&[0xB0, 0x34, 0x7F], 0).state_changed);
 }
 
 #[test]

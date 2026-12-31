@@ -1,7 +1,9 @@
-import { useState } from 'preact/hooks';
+import type { JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { MASTER_FADER, STRIP_COUNT, stripButtons } from '../protocol';
-import type { FaderSnapshot, MixerSnapshot, RigCommand, StripSnapshot } from '../protocol';
+import type { FaderSnapshot, MeterSnapshot, MixerSnapshot, RigCommand, StripSnapshot } from '../protocol';
 import { Fader } from './Fader';
+import { Vpot } from './Vpot';
 
 interface Controls {
   disabled: boolean;
@@ -10,29 +12,84 @@ interface Controls {
 
 const labels = { rec: 'Rec', solo: 'Solo', mute: 'Mute', select: 'Select' };
 
+function Meter({ meter, label }: { meter?: MeterSnapshot; label: string }) {
+  const peak = meter?.peak ?? 0;
+  return (
+    <div class="meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={12}
+      aria-valuenow={peak} aria-valuetext={`${peak} of 12${meter?.clip ? ', clipping' : ''}`}>
+      <span class="meter-clip" data-lit={meter?.clip ?? false} aria-hidden="true" />
+      {Array.from({ length: 12 }, (_, i) => (
+        <span key={i} class="meter-segment" data-lit={peak >= 12 - i} aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 export function ChannelStrip({ strip, index, disabled, send }: Controls & { strip?: StripSnapshot; index: number }) {
   const name = strip?.scribble_top.trim() || `Strip ${index + 1}`;
+  const held = useRef<number | 'keyboard' | null>(null);
+  useEffect(() => {
+    if (disabled) held.current = null;
+  }, [disabled]);
+
+  function select(gesture: number | 'keyboard', pressed: boolean) {
+    if (pressed ? held.current !== null : held.current !== gesture) return;
+    held.current = pressed ? gesture : null;
+    send({ type: 'select_press', strip: index, pressed });
+  }
+  const selectEvents: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
+    title: 'Tap to select or enter; hold to go up',
+    'aria-description': 'Hold to go up a folder. With a keyboard, hold Space.',
+    onPointerDown: event => {
+      if (event.button !== 0 || held.current !== null) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      select(event.pointerId, true);
+    },
+    onContextMenu: event => event.preventDefault(),
+    onPointerUp: event => select(event.pointerId, false),
+    onLostPointerCapture: event => select(event.pointerId, false),
+    onKeyDown: event => {
+      if (event.key !== ' ') return;
+      event.preventDefault();
+      if (!event.repeat) select('keyboard', true);
+    },
+    onKeyUp: event => {
+      if (event.key !== ' ') return;
+      event.preventDefault();
+      select('keyboard', false);
+    },
+    onBlur: () => select('keyboard', false),
+  };
   return (
     <section class="strip" aria-label={name} data-selected={strip?.select === 'on'}>
       <div class="scribble">
         <span>{strip?.scribble_top || '\u2014'}</span>
         <small>{strip?.scribble_bottom || '\u00a0'}</small>
       </div>
-      <div class="strip-buttons">
-        {stripButtons.map(kind => (
-          <button
-            key={kind}
-            type="button"
-            class={`led strip-button ${kind}`}
-            data-led={strip?.[kind] ?? 'off'}
-            aria-label={`${labels[kind]}, ${name}`}
-            aria-pressed={strip ? strip[kind] !== 'off' : false}
-            disabled={disabled}
-            onClick={() => send({ type: 'button', button: { kind, strip: index } })}
-          >{labels[kind]}</button>
-        ))}
+      <div class="strip-controls">
+        <div class="strip-buttons">
+          {stripButtons.map(kind => (
+            <button
+              key={kind}
+              type="button"
+              class={`led strip-button ${kind}`}
+              data-led={strip?.[kind] ?? 'off'}
+              aria-label={`${labels[kind]}, ${name}`}
+              aria-pressed={strip ? strip[kind] !== 'off' : false}
+              disabled={disabled}
+              {...(kind === 'select' ? selectEvents : {})}
+              onClick={event => {
+                if (kind !== 'select' || event.detail === 0) send({ type: 'button', button: { kind, strip: index } });
+              }}
+            >{labels[kind]}</button>
+          ))}
+        </div>
+        <Vpot strip={index} label={`${name} V-Pot`} ring={strip?.vpot} disabled={disabled} send={send} />
       </div>
-      <Fader fader={index} label={`${name} Fader`} level={strip?.fader} disabled={disabled} send={send} />
+      <div class="fader-bank">
+        <Fader fader={index} label={`${name} Fader`} level={strip?.fader} disabled={disabled} send={send} />
+        <Meter meter={strip?.meter} label={`${name} Meter`} />
+      </div>
       <div class="strip-index">{String(index + 1).padStart(2, '0')}</div>
     </section>
   );

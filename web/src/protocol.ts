@@ -14,17 +14,34 @@ export type ButtonId = { kind: StripButton; strip: number } | { kind: Navigation
 export type RigCommand =
   | { type: 'fader_touch'; fader: number; touched: boolean }
   | { type: 'fader_move'; fader: number; position: number }
-  | { type: 'button'; button: ButtonId };
+  | { type: 'button'; button: ButtonId }
+  | { type: 'select_press'; strip: number; pressed: boolean }
+  | { type: 'vpot_turn'; strip: number; delta: number }
+  | { type: 'vpot_press'; strip: number };
 
 export interface FaderSnapshot {
   position: number;
   db_tenths: number | null;
 }
 
+export interface MeterSnapshot {
+  peak: number;
+  clip: boolean;
+}
+
+const vpotRingModes = ['single', 'boost_cut', 'wrap', 'spread'] as const;
+export interface VpotSnapshot {
+  mode: typeof vpotRingModes[number];
+  value: number;
+  center_led: boolean;
+}
+
 export type StripSnapshot = Record<StripButton, LedState> & {
   scribble_top: string;
   scribble_bottom: string;
   fader: FaderSnapshot;
+  meter: MeterSnapshot;
+  vpot: VpotSnapshot;
 };
 
 export interface MixerSnapshot {
@@ -36,6 +53,7 @@ export interface MixerSnapshot {
 
 export type ServerEvent =
   | { type: 'snapshot'; snapshot: MixerSnapshot }
+  | { type: 'meters'; meters: MeterSnapshot[] }
   | { type: 'error'; message: string };
 
 const version = { v: 'v1' } as const;
@@ -47,7 +65,7 @@ export function serializeCommand(command: RigCommand): string {
 export function parseCommand(text: string): RigCommand | null {
   const message = parseWire(text);
   if (!message) return null;
-  const { type, fader, position, touched, button } = message;
+  const { type, fader, position, touched, button, strip, delta, pressed } = message;
   switch (type) {
     case 'fader_touch':
       return intInRange(fader, 0, MASTER_FADER) && typeof touched === 'boolean'
@@ -55,6 +73,14 @@ export function parseCommand(text: string): RigCommand | null {
     case 'fader_move':
       return intInRange(fader, 0, MASTER_FADER) && intInRange(position, 0, FADER_MAX)
         ? { type, fader, position } : null;
+    case 'select_press':
+      return intInRange(strip, 0, STRIP_COUNT - 1) && typeof pressed === 'boolean'
+        ? { type, strip, pressed } : null;
+    case 'vpot_turn':
+      return intInRange(strip, 0, STRIP_COUNT - 1) && intInRange(delta, -128, 127) && delta !== 0
+        ? { type, strip, delta } : null;
+    case 'vpot_press':
+      return intInRange(strip, 0, STRIP_COUNT - 1) ? { type, strip } : null;
     case 'button': {
       if (!isRecord(button)) return null;
       const { kind, strip } = button;
@@ -74,6 +100,10 @@ export function parseServerEvent(text: string): ServerEvent | null {
   if (!event) return null;
   if (event.type === 'snapshot' && isSnapshot(event.snapshot)) {
     return { type: 'snapshot', snapshot: event.snapshot };
+  }
+  if (event.type === 'meters' && Array.isArray(event.meters)
+    && event.meters.length === STRIP_COUNT && event.meters.every(isMeter)) {
+    return { type: 'meters', meters: event.meters };
   }
   if (event.type === 'error' && typeof event.message === 'string') {
     return { type: 'error', message: event.message };
@@ -100,7 +130,17 @@ function isSnapshot(value: unknown): value is MixerSnapshot {
 
 function isStrip(value: unknown): value is StripSnapshot {
   return isRecord(value) && isCellLine(value.scribble_top) && isCellLine(value.scribble_bottom)
-    && isFader(value.fader) && stripButtons.every(key => isLed(value[key]));
+    && isFader(value.fader) && isMeter(value.meter) && isVpot(value.vpot)
+    && stripButtons.every(key => isLed(value[key]));
+}
+
+function isMeter(value: unknown): value is MeterSnapshot {
+  return isRecord(value) && intInRange(value.peak, 0, 12) && typeof value.clip === 'boolean';
+}
+
+function isVpot(value: unknown): value is VpotSnapshot {
+  return isRecord(value) && oneOf(value.mode, vpotRingModes)
+    && intInRange(value.value, 0, 11) && typeof value.center_led === 'boolean';
 }
 
 function isCellLine(value: unknown): boolean {

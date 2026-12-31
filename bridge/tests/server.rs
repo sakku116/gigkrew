@@ -3,7 +3,9 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use gigkrew_bridge::{
-    protocol::{BridgeMode, ButtonId, LedState, MixerSnapshot, RigCommand, ServerEvent, Wire},
+    protocol::{
+        BridgeMode, ButtonId, LedState, MeterSnapshot, MixerSnapshot, RigCommand, ServerEvent, Wire,
+    },
     server::{BridgeState, build_router},
     transport::{demo::DemoRigAdapter, fake::FakeMidiTransport},
 };
@@ -89,7 +91,7 @@ async fn bridge_initial_snapshot_contains_demo_rig_state() {
     let mut ws = client(build_router(state)).await;
     let initial = snapshot(&mut ws).await;
     assert_eq!(initial.mode, BridgeMode::Demo);
-    assert_eq!(initial.strips[0].scribble_top, "Kick   ");
+    assert_eq!(initial.strips[0].scribble_top, "DRUMS  ");
     assert_eq!(initial.master.position, 12_287);
 }
 
@@ -131,6 +133,121 @@ async fn commands_send_mcu_frames_and_both_clients_follow_fader_and_daw_feedback
     let feedback = snapshot(&mut second).await;
     assert_eq!(feedback.strips[1].mute, LedState::On);
     assert_eq!(feedback, snapshot(&mut first).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn meter_bursts_coalesce_without_full_snapshots_or_unchanged_updates() {
+    let (router, transport) = fake_bridge();
+    let mut first = client(router.clone()).await;
+    snapshot(&mut first).await;
+    for level in [1, 12, 7, 0xE] {
+        transport.inject(vec![0xD0, 0x20 | level]);
+    }
+    assert!(
+        timeout(Duration::from_millis(20), first.next())
+            .await
+            .is_err()
+    );
+    let mut second = client(router).await;
+    let mut meters = [MeterSnapshot::default(); 8];
+    meters[2] = MeterSnapshot {
+        peak: 7,
+        clip: true,
+    };
+    assert_eq!(snapshot(&mut second).await.strips[2].meter, meters[2]);
+    assert_eq!(event(&mut first).await, ServerEvent::Meters { meters });
+
+    for level in [11, 8, 0xF] {
+        transport.inject(vec![0xD0, 0x20 | level]);
+    }
+    assert!(
+        timeout(Duration::from_millis(20), first.next())
+            .await
+            .is_err()
+    );
+    meters[2] = MeterSnapshot {
+        peak: 8,
+        clip: false,
+    };
+    assert_eq!(event(&mut first).await, ServerEvent::Meters { meters });
+    transport.inject(vec![0xD0, 0x28]);
+    assert!(
+        timeout(Duration::from_millis(80), first.next())
+            .await
+            .is_err()
+    );
+    transport.inject(vec![0x90, 0x12, 127]);
+    let discrete = snapshot(&mut first).await;
+    assert_eq!(discrete.strips[2].mute, LedState::On);
+    assert_eq!(discrete.strips[2].meter, meters[2]);
+    meters[2].peak = 7;
+    assert_eq!(event(&mut first).await, ServerEvent::Meters { meters });
+}
+
+#[tokio::test]
+async fn select_hold_sends_a_real_press_and_releases_when_its_surface_disconnects() {
+    let (router, transport) = fake_bridge();
+    let mut first = client(router.clone()).await;
+    let mut second = client(router).await;
+    snapshot(&mut first).await;
+    snapshot(&mut second).await;
+    command(
+        &mut first,
+        RigCommand::SelectPress {
+            strip: 3,
+            pressed: true,
+        },
+    )
+    .await;
+    command(
+        &mut first,
+        RigCommand::FaderMove {
+            fader: 8,
+            position: 1,
+        },
+    )
+    .await;
+    snapshot(&mut second).await;
+    assert_eq!(
+        transport.take_sent(),
+        [vec![0x90, 0x1B, 127], vec![0xE8, 1, 0]]
+    );
+
+    command(
+        &mut second,
+        RigCommand::SelectPress {
+            strip: 3,
+            pressed: false,
+        },
+    )
+    .await;
+    command(
+        &mut second,
+        RigCommand::Button {
+            button: ButtonId::BankRight,
+        },
+    )
+    .await;
+    assert_eq!(
+        event(&mut second).await,
+        ServerEvent::Error {
+            message: "Release Select before navigating".into()
+        }
+    );
+    assert!(transport.take_sent().is_empty());
+    first.send(Message::Close(None)).await.unwrap();
+    timeout(DEADLINE, async {
+        loop {
+            let sent = transport.take_sent();
+            if !sent.is_empty() {
+                assert_eq!(sent, [vec![0x90, 0x1B, 0]]);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
