@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
+use rust_embed::RustEmbed;
 use subtle::ConstantTimeEq;
 use tokio::{
     net::TcpListener,
@@ -601,9 +602,44 @@ impl BridgeState {
     }
 }
 
+#[derive(RustEmbed)]
+#[folder = "../web/dist/"]
+struct EmbeddedSurface;
+
+async fn embedded_surface(request: Request) -> Response {
+    let path = request.uri().path().trim_start_matches('/');
+    let (path, asset) = match EmbeddedSurface::get(path) {
+        Some(asset) => (path, asset),
+        None => match EmbeddedSurface::get("index.html") {
+            Some(asset) => ("index.html", asset),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+    };
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let content_type = if path.ends_with(".webmanifest") {
+        "application/manifest+json".to_owned()
+    } else {
+        mime_guess::from_path(path)
+            .first_or_octet_stream()
+            .as_ref()
+            .to_owned()
+    };
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, cache.to_owned()),
+        ],
+        asset.data,
+    )
+        .into_response()
+}
+
 pub fn build_router(state: Arc<BridgeState>) -> Router {
-    let static_files =
-        ServeDir::new(&state.web_dir).fallback(ServeFile::new(state.web_dir.join("index.html")));
+    let web_dir = state.web_dir.clone();
     let protected = Router::new()
         .route("/ws", get(upgrade))
         .route("/api/midi/status", get(midi_status))
@@ -612,12 +648,23 @@ pub fn build_router(state: Arc<BridgeState>) -> Router {
         .route("/api/midi/demo", post(midi_demo))
         .route("/api/midi/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
-    Router::new()
+    let router = Router::new()
         .merge(protected)
         .route("/api/auth/status", get(auth_status))
         .route("/api/auth/login", post(auth_login))
-        .fallback_service(static_files)
-        .with_state(state)
+        .route("/api", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/api/", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/ws/", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/ws/{*rest}", any(|| async { StatusCode::NOT_FOUND }));
+    let router = if web_dir.is_dir() {
+        router.fallback_service(
+            ServeDir::new(&web_dir).fallback(ServeFile::new(web_dir.join("index.html"))),
+        )
+    } else {
+        router.fallback(get(embedded_surface))
+    };
+    router.with_state(state)
 }
 
 async fn require_auth(

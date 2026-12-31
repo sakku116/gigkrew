@@ -147,11 +147,26 @@ export function MasterStrip({ level, disabled, locked, send }: Controls & { leve
   );
 }
 
+export function swipeHalf(dx: number, dy: number): number | null {
+  return Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5 ? (dx < 0 ? 1 : 0) : null;
+}
+
 export function MixerDeck({ snapshot, disabled, locked, send }: Controls & { snapshot: MixerSnapshot | null }) {
   const [half, setHalf] = useState(0);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const flipped = !!snapshot && snapshot.flip !== 'off';
   return (
-    <main class="mixer" aria-label="Mixer Deck">
+    <main class="mixer" aria-label="Mixer Deck" onPointerDown={event => {
+      if (event.pointerType !== 'touch' || (event.target as Element).closest('button, input, .vpot, .fader-control')) return;
+      swipe.current = { x: event.clientX, y: event.clientY };
+    }} onPointerUp={event => {
+      if (!swipe.current) return;
+      const dx = event.clientX - swipe.current.x;
+      const dy = event.clientY - swipe.current.y;
+      swipe.current = null;
+      const next = swipeHalf(dx, dy);
+      if (next !== null) setHalf(next);
+    }} onPointerCancel={() => { swipe.current = null; }}>
       <div class="deck-legend">
         <span><span class="legend-mark" aria-hidden="true" /> Mixer Deck</span>
         <div class="strip-page" aria-label="Visible strips">

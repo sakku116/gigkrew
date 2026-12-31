@@ -17,6 +17,84 @@ use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
 const DEADLINE: Duration = Duration::from_secs(2);
 
+#[tokio::test]
+async fn serves_embedded_surface_without_a_web_directory() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use tower::ServiceExt;
+
+    let (router, _) = fake_bridge();
+    for (path, expected) in [
+        ("/", "GigKrew"),
+        ("/manifest.webmanifest", "standalone"),
+        ("/mixer", "GigKrew"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        assert!(
+            String::from_utf8(
+                to_bytes(response.into_body(), 1_000_000)
+                    .await
+                    .unwrap()
+                    .to_vec()
+            )
+            .unwrap()
+            .contains(expected)
+        );
+    }
+    let response = router
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), 1_000_000)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let asset = html
+        .split("\"/assets/")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/assets/{asset}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/missing")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 fn fake_bridge() -> (Router, Arc<FakeMidiTransport>) {
     let transport = Arc::new(FakeMidiTransport::default());
     let router = build_router(BridgeState::new(

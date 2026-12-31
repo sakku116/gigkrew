@@ -1,4 +1,4 @@
-use std::{env, error::Error, io, path::PathBuf, sync::Arc};
+use std::{error::Error, io, path::PathBuf, sync::Arc};
 
 use clap::Parser;
 use gigkrew_bridge::{
@@ -32,16 +32,16 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
-    let web_dir = args
-        .web_dir
-        .or_else(find_web_dir)
-        .filter(|path| path.join("index.html").is_file())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "Surface build not found; run `npm run build` in web/ or pass --web-dir",
-            )
-        })?;
+    if let Some(dir) = &args.web_dir
+        && !dir.join("index.html").is_file()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("Surface index.html not found in {}", dir.display()),
+        )
+        .into());
+    }
+    let web_dir = args.web_dir.unwrap_or_default();
     let mode = if args.demo {
         BridgeMode::Demo
     } else {
@@ -66,20 +66,4 @@ async fn main() -> Result<(), Box<dyn Error>> {
     })
     .await?;
     Ok(())
-}
-
-fn find_web_dir() -> Option<PathBuf> {
-    [
-        env::current_dir().ok(),
-        env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(PathBuf::from)),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|base| {
-        base.ancestors()
-            .map(|root| root.join("web/dist"))
-            .find(|path| path.join("index.html").is_file())
-    })
 }
