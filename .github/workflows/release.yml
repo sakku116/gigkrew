@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify versions
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, tomllib
+          with open('bridge/Cargo.toml', 'rb') as f:
+              version = tomllib.load(f)['package']['version']
+          with open('web/package.json') as f:
+              web_version = json.load(f)['version']
+          if not re.fullmatch(r'\d+\.\d+\.\d+', version) or version != web_version:
+              raise SystemExit(f'Invalid or mismatched versions: bridge={version}, web={web_version}')
+          tag = f'v{version}'
+          if os.environ['EVENT_NAME'] == 'push' and os.environ['REF_NAME'] != tag:
+              raise SystemExit(f'Tag {os.environ["REF_NAME"]} does not match {tag}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'version={version}\ntag={tag}\n')
+          PY
+      - name: Build and test Surface
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  build:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            ext: zip
+          - os: macos-14
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            ext: tar.gz
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Test and build Bridge
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo test --manifest-path bridge/Cargo.toml --target ${{ matrix.target }}
+          cargo build --release --manifest-path bridge/Cargo.toml --target ${{ matrix.target }}
+      - name: Smoke test standalone Bridge
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.web.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = if ($IsWindows) { 'gigkrew.exe' } else { 'gigkrew' }
+          $dir = Join-Path $env:RUNNER_TEMP 'gigkrew-smoke'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "bridge/target/$env:TARGET/release/$exe" "$dir/$exe"
+          if (-not $IsWindows) { chmod +x "$dir/$exe" }
+          $binary = Join-Path $dir $exe
+          if ((& $binary --version) -ne "gigkrew $env:VERSION") { throw 'Version output does not match' }
+          $process = Start-Process -FilePath $binary -ArgumentList '--demo', '--no-auth', '--port', '18787' -WorkingDirectory $dir -PassThru -RedirectStandardOutput "$dir/stdout.log" -RedirectStandardError "$dir/stderr.log"
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              if ($process.HasExited) { throw 'Bridge exited before becoming ready' }
+              try {
+                $root = Invoke-WebRequest 'http://127.0.0.1:18787/' -UseBasicParsing -TimeoutSec 2
+                $status = Invoke-WebRequest 'http://127.0.0.1:18787/api/midi/status' -UseBasicParsing -TimeoutSec 2
+                if ($root.StatusCode -eq 200 -and $status.StatusCode -eq 200) { $ready = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ready) { throw 'Standalone HTTP smoke test failed' }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
+            Get-Content "$dir/stderr.log" -ErrorAction SilentlyContinue
+          }
+      - name: Package archive
+        shell: pwsh
+        env:
+          TAG: ${{ needs.web.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'gigkrew-package'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = if ($IsWindows) { 'gigkrew.exe' } else { 'gigkrew' }
+          Copy-Item "bridge/target/$env:TARGET/release/$exe" $dir
+          if (-not $IsWindows) { chmod +x "$dir/$exe" }
+          Copy-Item README.md $dir
+          $archive = "gigkrew-$env:TAG-$env:PLATFORM.$env:EXT"
+          if ($IsWindows) {
+            Copy-Item scripts/setup-reaper.ps1 $dir
+            Compress-Archive -Path "$dir/*" -DestinationPath $archive
+          } else {
+            tar -czf $archive -C $dir gigkrew README.md
+            if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.platform }}
+          path: gigkrew-${{ needs.web.outputs.tag }}-${{ matrix.platform }}.${{ matrix.ext }}
+          if-no-files-found: error
+
+  release:
+    needs: [web, build]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.web.outputs.tag }}
+      VERSION: ${{ needs.web.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: release
+          merge-multiple: true
+      - name: Generate and validate manifests
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum gigkrew-* | sort -k 2 > SHA256SUMS.txt
+          cd ..
+          node --test scripts/render-manifests.test.mjs
+          node scripts/render-manifests.mjs --version "$VERSION" --repo "$REPO" --checksums release/SHA256SUMS.txt --out-dir release
+          node -e "JSON.parse(require('fs').readFileSync('release/gigkrew.json', 'utf8'))"
+          if command -v ruby >/dev/null; then ruby -c release/gigkrew.rb; fi
+      - name: Create or update draft release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft -q .isDraft > "$RUNNER_TEMP/is-draft"; then
+            if [ "$(<"$RUNNER_TEMP/is-draft")" != true ]; then
+              echo 'Refusing to modify an already published release' >&2
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --title "GigKrew $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release/gigkrew-*.zip release/gigkrew-*.tar.gz release/SHA256SUMS.txt release/gigkrew.json release/gigkrew.rb --clobber
+
+  publish-tap:
+    if: github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+    steps:
+      - name: Download published Homebrew formula
+        if: env.TAP_TOKEN != ''
+        run: gh release download "$TAG" --repo "${{ github.repository }}" --pattern gigkrew.rb --dir "$RUNNER_TEMP/tap"
+      - name: Check out Homebrew tap
+        if: env.TAP_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: sakku116/homebrew-tap
+          token: ${{ env.TAP_TOKEN }}
+          path: homebrew-tap
+      - name: Update Homebrew formula
+        if: env.TAP_TOKEN != ''
+        run: |
+          set -euo pipefail
+          mkdir -p homebrew-tap/Formula
+          cp "$RUNNER_TEMP/tap/gigkrew.rb" homebrew-tap/Formula/gigkrew.rb
+          cd homebrew-tap
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/gigkrew.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "Update gigkrew to $TAG"
+            git push
+          fi
