@@ -118,32 +118,7 @@ function Surface() {
     <div class="surface" data-locked={locked} data-mobile-reaper={mobileReaper || undefined}>
       {mobileReaper ? (
         <>
-          {layout === 'phone-portrait' ? (
-            <header class="mobile-portrait-header">
-              <div class="mobile-portrait-brand">
-                <span class="mobile-portrait-badge" aria-hidden="true">GK</span>
-                <strong>GigKrew</strong>
-                {reaperSnapshot && (
-                  <span class="mobile-portrait-meta">
-                    {reaperSnapshot.tracks.length} tracks
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                class="app-fab app-fab-inline"
-                data-open={topOpen || undefined}
-                data-playing={reaperSnapshot?.transport.playing || undefined}
-                aria-expanded={topOpen}
-                aria-label={topOpen ? 'Hide app top panel' : 'Show app top panel'}
-                onClick={() => setTopOpen(open => !open)}
-              >
-                <span class="app-fab-dot" aria-hidden="true" />
-                <span>GK</span>
-                <ChevronIcon direction={topOpen ? 'up' : 'down'} />
-              </button>
-            </header>
-          ) : !topOpen && (
+          {!topOpen && (
             <button
               type="button"
               class="app-fab"

@@ -1866,11 +1866,8 @@ h1 {
 .mobile-portrait-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--edge);
-  background: var(--bay);
+  min-height: 36px;
+  padding: 2px 76px 6px 2px;
   flex-shrink: 0;
 }
 .mobile-portrait-brand {
@@ -1896,10 +1893,6 @@ h1 {
   color: var(--quiet);
   font: 500 11px var(--mono);
   white-space: nowrap;
-}
-.app-fab-inline {
-  position: static;
-  box-shadow: none;
 }
 
 /* Icon-only folder chevron */
@@ -2033,7 +2026,7 @@ h1 {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 46px 8px 10px;
+  padding: max(8px, env(safe-area-inset-top)) 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;

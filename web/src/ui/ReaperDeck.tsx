@@ -850,6 +850,13 @@ function ReaperPortraitView({ snapshot, visible, disabled, locked, send, toggleF
   return (
     <main class="mixer reaper-mixer reaper-portrait" aria-label="REAPER Native Mixer">
       <div class="reaper-portrait-list" role="region" aria-label="REAPER Tracks">
+        <header class="mobile-portrait-header">
+          <div class="mobile-portrait-brand">
+            <span class="mobile-portrait-badge" aria-hidden="true">GK</span>
+            <strong>GigKrew</strong>
+            <span class="mobile-portrait-meta">{snapshot.tracks.length} tracks</span>
+          </div>
+        </header>
         {visible.length === 0 ? (
           <div class="reaper-empty">No tracks in current REAPER project.</div>
         ) : (
