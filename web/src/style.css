@@ -2229,9 +2229,11 @@ h1 {
 .meter.reaper-meter-h {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr)) 8px;
+  grid-template-rows: 1fr;
   gap: 2px;
   width: 100%;
-  height: 5px;
+  height: 6px;
+  margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2239,7 +2241,7 @@ h1 {
 .meter.reaper-meter-h .meter-segment,
 .meter.reaper-meter-h .meter-clip {
   border-radius: 1.5px;
-  background: #171e26;
+  background: #1f2933;
 }
 .meter.reaper-meter-h .meter-clip { background: #3b2021; }
 .meter.reaper-meter-h .meter-clip[data-lit='true'] { background: #ff4c42; }
