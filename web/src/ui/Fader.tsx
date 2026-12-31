@@ -7,13 +7,14 @@ interface Props {
   fader: number;
   label: string;
   level?: FaderSnapshot;
+  valueText?: string;
   disabled: boolean;
   send(command: RigCommand): void;
 }
 
 type Pointer = JSX.TargetedPointerEvent<HTMLInputElement>;
 
-export function Fader({ fader, label, level, disabled, send }: Props) {
+export function Fader({ fader, label, level, valueText, disabled, send }: Props) {
   const gesture = useRef<{ id: number; offset: number } | null>(null);
   const travel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -29,6 +30,9 @@ export function Fader({ fader, label, level, disabled, send }: Props) {
     send({ type: 'fader_touch', fader, touched: false });
     if (input.current?.hasPointerCapture(id)) input.current.releasePointerCapture(id);
   }, [disabled]);
+  useEffect(() => () => {
+    if (gesture.current) send({ type: 'fader_touch', fader, touched: false });
+  }, [fader, send]);
 
   function move(next: number) {
     send({ type: 'fader_move', fader, position: Math.round(Math.max(0, Math.min(FADER_MAX, next))) });
@@ -74,7 +78,7 @@ export function Fader({ fader, label, level, disabled, send }: Props) {
         <div class="fader-travel" ref={travel} aria-hidden="true" style={{ '--level': `${percent}%` }}>
           <div class="fader-slot" />
           <div class="fader-ticks" />
-          <div class="fader-unity" />
+          {valueText === undefined && <div class="fader-unity" />}
           <div class="fader-cap" />
         </div>
         <input
@@ -85,7 +89,7 @@ export function Fader({ fader, label, level, disabled, send }: Props) {
           value={position}
           disabled={disabled}
           aria-label={label}
-          aria-valuetext={`${db} dB`}
+          aria-valuetext={valueText ?? `${db} dB`}
           aria-orientation="vertical"
           onKeyDown={onKeyDown}
           onInput={event => {
@@ -99,7 +103,7 @@ export function Fader({ fader, label, level, disabled, send }: Props) {
         />
       </div>
       <div class="fader-readout" aria-hidden="true">
-        {db}<span> dB</span>
+        {valueText ?? <>{db}<span> dB</span></>}
       </div>
     </div>
   );

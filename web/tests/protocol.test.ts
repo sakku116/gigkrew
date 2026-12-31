@@ -33,6 +33,22 @@ it('rejects wrong versions, out-of-range commands and incomplete snapshots', () 
   expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, transport: {} } }))).toBeNull();
 });
 
+it('rejects malformed Assign Mode feedback and modifier combinations', () => {
+  for (const command of [
+    { type: 'send_select', slot: 8 },
+    { type: 'button', button: { kind: 'function_key', index: 4 } },
+    { type: 'modified', modifier: 'invalid', action: { type: 'vpot_press', strip: 0 } },
+    { type: 'modified', modifier: 'option', action: { type: 'vpot_press', strip: -1 } },
+    { type: 'modified', modifier: 'shift', action: { type: 'button', button: { kind: 'modifier', modifier: 'alt' } } },
+  ]) {
+    expect(parseCommand(JSON.stringify({ v: 'v1', ...command }))).toBeNull();
+  }
+  const event = fixtures.events[0];
+  for (const patch of [{ assign_mode: {} }, { flip: true }, { modifiers: { shift: 'x' } }, { function_keys: ['on'] }]) {
+    expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, ...patch } }))).toBeNull();
+  }
+});
+
 it('rejects malformed meter arrays, including out-of-range peaks and non-boolean clips', () => {
   const event = fixtures.events[2];
   for (const invalid of [[], Array(8).fill({ peak: 13, clip: false }), Array(8).fill({ peak: 4, clip: 1 })]) {

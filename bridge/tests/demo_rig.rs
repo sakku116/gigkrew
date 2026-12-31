@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use gigkrew_bridge::{
     engine::MixerEngine,
-    protocol::{BridgeMode, ButtonId, LedState, RigCommand, VpotRingMode, VpotSnapshot},
+    protocol::{
+        BridgeMode, ButtonId, LedState, ModifiedAction, Modifier, RigCommand, VpotRingMode,
+        VpotSnapshot,
+    },
     transport::{MidiFrame, MidiTransport, TransportError, demo::DemoRigAdapter},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -215,6 +218,165 @@ fn vpot_pan_turn_and_press_update_the_ring_and_scribble_cell() {
             }
         );
     }
+}
+
+#[test]
+fn send_slots_toggle_independently_and_flip_moves_sends_not_track_faders() {
+    let demo = DemoRigAdapter::default();
+    let mut rx = demo.subscribe();
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    drain(&mut engine, &mut rx);
+    let initial = engine.snapshot();
+    press(&demo, &mut engine, ButtonId::AssignSend);
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().assign_mode.send, LedState::On);
+    assert_eq!(engine.snapshot().strips[0].scribble_top, "FOH Bus");
+
+    send(&demo, &mut engine, RigCommand::SendSelect { slot: 1 });
+    drain(&mut engine, &mut rx);
+    let send_bank = engine.snapshot();
+    assert_eq!(send_bank.strips[0].scribble_top, "IEM Bus");
+    assert_eq!(send_bank.strips[0].scribble_bottom.trim(), "54%");
+    assert_eq!(send_bank.strips[1].select, LedState::Off);
+    assert!(send_bank.strips[0].vpot.center_led);
+
+    let toggle = RigCommand::Modified {
+        modifier: Modifier::Option,
+        action: ModifiedAction::VpotPress { strip: 0 },
+    };
+    send(&demo, &mut engine, toggle);
+    drain(&mut engine, &mut rx);
+    let muted = engine.snapshot();
+    assert_eq!(muted.strips[0].scribble_bottom.trim(), "54%off");
+    assert!(!muted.strips[0].vpot.center_led);
+    assert_eq!(muted.strips[1], send_bank.strips[1]);
+    assert_eq!(muted.modifiers.option, LedState::Off);
+    send(&demo, &mut engine, RigCommand::VpotPress { strip: 0 });
+    assert!(drain(&mut engine, &mut rx).is_empty());
+    send(
+        &demo,
+        &mut engine,
+        RigCommand::VpotTurn {
+            strip: 1,
+            delta: -10,
+        },
+    );
+    drain(&mut engine, &mut rx);
+    let adjusted = engine.snapshot();
+    assert_eq!(adjusted.strips[1].scribble_bottom.trim(), "35%");
+    assert_ne!(adjusted.strips[1].vpot, muted.strips[1].vpot);
+
+    press(&demo, &mut engine, ButtonId::Flip);
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().flip, LedState::On);
+    assert_ne!(
+        engine.snapshot().strips[0].fader.position,
+        initial.strips[0].fader.position
+    );
+    send(
+        &demo,
+        &mut engine,
+        RigCommand::FaderMove {
+            fader: 0,
+            position: 8192,
+        },
+    );
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_bottom.trim(), "50%off");
+    assert_eq!(engine.snapshot().master, initial.master);
+
+    send(&demo, &mut engine, RigCommand::SendSelect { slot: 7 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_top.trim(), "Spare");
+    assert_eq!(engine.snapshot().strips[0].fader.position, 0);
+    send(&demo, &mut engine, RigCommand::SendSelect { slot: 1 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].fader.position, 8192);
+    send(&demo, &mut engine, toggle);
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_bottom.trim(), "50%");
+
+    press(&demo, &mut engine, ButtonId::Flip);
+    press(&demo, &mut engine, ButtonId::AssignPan);
+    drain(&mut engine, &mut rx);
+    let pan = engine.snapshot();
+    assert_eq!(pan.assign_mode.pan, LedState::On);
+    assert_eq!(pan.assign_mode.send, LedState::Off);
+    assert_eq!(pan.flip, LedState::Off);
+    assert_eq!(pan.strips[0].fader, initial.strips[0].fader);
+}
+
+#[test]
+fn plugin_devices_pages_and_parameters_follow_the_selected_track() {
+    let demo = DemoRigAdapter::default();
+    let mut rx = demo.subscribe();
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    drain(&mut engine, &mut rx);
+    press(&demo, &mut engine, ButtonId::AssignPlugin);
+    drain(&mut engine, &mut rx);
+    let eq = engine.snapshot();
+    assert_eq!(eq.assign_mode.plugin, LedState::On);
+    assert_eq!(eq.strips[0].scribble_top, "Low Cut");
+    assert_eq!(eq.strips[0].scribble_bottom.trim(), "20Hz");
+    assert_eq!(eq.navigation.channel_right, LedState::On);
+
+    let turn = RigCommand::VpotTurn {
+        strip: 0,
+        delta: 10,
+    };
+    send(&demo, &mut engine, turn);
+    drain(&mut engine, &mut rx);
+    let edited = engine.snapshot().strips[0].clone();
+    assert_ne!(edited.scribble_bottom, eq.strips[0].scribble_bottom);
+    assert_ne!(edited.vpot, eq.strips[0].vpot);
+    for (button, label) in [
+        (ButtonId::ChannelRight, "LowFreq"),
+        (ButtonId::ChannelLeft, "Low Cut"),
+        (ButtonId::BankRight, "Thresh"),
+        (ButtonId::ChannelRight, "Knee"),
+        (ButtonId::BankLeft, "Low Cut"),
+    ] {
+        press(&demo, &mut engine, button);
+        drain(&mut engine, &mut rx);
+        assert_eq!(engine.snapshot().strips[0].scribble_top.trim(), label);
+    }
+    assert_eq!(
+        engine.snapshot().strips[0].scribble_bottom,
+        edited.scribble_bottom
+    );
+
+    press(&demo, &mut engine, ButtonId::Select { strip: 2 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(
+        engine.snapshot().strips[0].scribble_bottom,
+        eq.strips[0].scribble_bottom
+    );
+    press(&demo, &mut engine, ButtonId::FunctionKey { index: 2 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_top.trim(), "Drive");
+    press(&demo, &mut engine, ButtonId::FunctionKey { index: 3 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().function_keys[3], LedState::On);
+    assert_eq!(engine.snapshot().strips[7].scribble_bottom.trim(), "On");
+    press(&demo, &mut engine, ButtonId::Flip);
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().flip, LedState::On);
+    send(
+        &demo,
+        &mut engine,
+        RigCommand::FaderMove {
+            fader: 0,
+            position: 16_383,
+        },
+    );
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_bottom.trim(), "100%");
+    press(&demo, &mut engine, ButtonId::Flip);
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].fader, eq.strips[0].fader);
+    send(&demo, &mut engine, RigCommand::VpotPress { strip: 0 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[0].scribble_bottom.trim(), "38%");
 }
 
 #[tokio::test(start_paused = true)]

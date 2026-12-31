@@ -7,6 +7,7 @@ interface Props {
   label: string;
   ring?: VpotSnapshot;
   disabled: boolean;
+  turnOnly?: boolean;
   send(command: RigCommand): void;
 }
 
@@ -27,9 +28,9 @@ export function ringLedOn(ring: VpotSnapshot | undefined, led: number): boolean 
   }
 }
 
-export function Vpot({ strip, label, ring, disabled, send }: Props) {
+export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
   const gesture = useRef<{ id: number; anchor: number; turned: boolean } | null>(null);
-  const press = () => send({ type: 'vpot_press', strip });
+  const press = () => { if (!turnOnly) send({ type: 'vpot_press', strip }); };
   const turn = (delta: number) => send({ type: 'vpot_turn', strip, delta });
   const axis = (event: Pointer) => event.clientX - event.clientY;
 
@@ -53,8 +54,8 @@ export function Vpot({ strip, label, ring, disabled, send }: Props) {
       class="vpot"
       disabled={disabled}
       aria-label={label}
-      aria-description="Use the arrow keys to turn. Press Space or Enter to push."
-      title="Drag to turn; tap to press"
+      aria-description={turnOnly ? 'Use the arrow keys to turn.' : 'Use the arrow keys to turn. Press Space or Enter to push.'}
+      title={turnOnly ? 'Drag to turn' : 'Drag to turn; tap to press'}
       onPointerDown={event => {
         if (event.button !== 0 || gesture.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);

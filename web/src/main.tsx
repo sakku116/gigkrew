@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BrowserSocketAdapter, RigConnection } from './connection';
 import type { RigState } from './connection';
 import type { RigCommand } from './protocol';
+import { DetailOverlay } from './ui/DetailOverlay';
 import { MarkerDrawer } from './ui/MarkerDrawer';
 import { MixerDeck } from './ui/MixerDeck';
 import { TopBar } from './ui/TopBar';
@@ -28,10 +29,17 @@ function Surface() {
   const [midi, setMidi] = useState<MidiStatus | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [markersOpen, setMarkersOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
-  const markerLed = state.snapshot?.transport.marker_mode ?? 'off';
+  const { snapshot } = state;
+  const detailMode = !snapshot ? null : snapshot.assign_mode.plugin !== 'off' ? 'plugin'
+    : snapshot.assign_mode.send !== 'off' ? 'send' : null;
+  useEffect(() => {
+    if (!detailMode) setPanelOpen(false);
+  }, [detailMode]);
+  const markerLed = snapshot?.transport.marker_mode ?? 'off';
   const prevMarkerLed = useRef(markerLed);
   useEffect(() => {
     if (prevMarkerLed.current !== markerLed) {
@@ -54,7 +62,7 @@ function Surface() {
       rig.disconnect();
     };
   }, []);
-  const disabled = state.status !== 'connected' || state.snapshot === null;
+  const disabled = state.status !== 'connected' || snapshot === null;
   return (
     <div class="surface">
       <TopBar
@@ -66,10 +74,13 @@ function Surface() {
         openSetup={() => setSetupOpen(true)}
         markersOpen={markersOpen}
         toggleMarkers={() => setMarkersOpen(open => !open)}
+        detailMode={detailMode}
+        panelOpen={panelOpen && !!detailMode}
+        togglePanel={() => setPanelOpen(open => !open)}
         locked={locked}
         toggleLock={() => setLocked(value => !value)}
       />
-      {markersOpen && <MarkerDrawer snapshot={state.snapshot} disabled={disabled || locked} send={send} />}
+      {markersOpen && <MarkerDrawer snapshot={snapshot} disabled={disabled || locked} send={send} />}
       {setupOpen && state.status !== 'auth_required' && (
         <SetupModal status={midi} update={setMidi} close={() => setSetupOpen(false)} request={request} locked={locked} />
       )}
@@ -80,7 +91,9 @@ function Surface() {
         <label>PIN<input required inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={pin} onInput={event => setPin(event.currentTarget.value)} /></label>
         {loginError && <p role="alert">{loginError}</p>}<button type="submit">Connect</button></form></div>}
       {state.error && <div class="connection-error" role="alert">{state.error}</div>}
-      <MixerDeck snapshot={state.snapshot} disabled={disabled} locked={locked} send={send} />
+      {panelOpen && snapshot && detailMode
+        ? <DetailOverlay key={detailMode} mode={detailMode} snapshot={snapshot} disabled={disabled || locked} send={send} />
+        : <MixerDeck snapshot={snapshot} disabled={disabled} locked={locked} send={send} />}
     </div>
   );
 }
