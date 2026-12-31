@@ -311,6 +311,8 @@ describe('ReaperDeck UI', () => {
   it('renders Master on the LEFT, all tracks 1..N left-to-right, folder indentation/collapse, pan reset, and FX trigger', () => {
     resetHooks();
     const snap = sampleSnapshot();
+    snap.tracks[0] = { ...snap.tracks[0], spacer_before: true };
+    snap.tracks[5] = { ...snap.tracks[5], spacer_before: true };
     const sent: RigCommand[] = [];
     const opened: number[] = [];
     const renderDeck = () => renderRoot(ReaperDeck, {
@@ -331,6 +333,8 @@ describe('ReaperDeck UI', () => {
     const trackStrips = () => nodes(tree).filter(n => n.type === 'section' && n.props['data-track'] !== undefined);
     expect(trackStrips().map(s => s.props['data-track'])).toEqual([1, 2, 3, 4, 5, 6]);
     expect(trackStrips().map(s => s.props['data-depth'])).toEqual([0, 1, 2, 2, 1, 0]);
+    expect(nodes(tree).filter(n => n.props.class === 'reaper-spacer')).toHaveLength(2);
+    expect(text(tree)).toContain('\u21b3 Drums Bus');
     expect(text(tree)).toContain('Lead Vocal Main');
     expect(text(tree)).toContain('-6.4 dB');
     expect(text(tree)).toContain('50%L');

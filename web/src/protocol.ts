@@ -49,6 +49,7 @@ export interface ReaperTrackSnapshot {
   folder_depth: number;
   is_folder: boolean;
   parent_index: number | null;
+  spacer_before?: boolean;
   volume_norm: number;
   db_tenths: number | null;
   pan: number;
@@ -136,6 +137,7 @@ export interface VisibleReaperTrack {
   collapsed: boolean;
   hiddenCount: number;
   folderColor: string | null;
+  parentName: string | null;
 }
 export type LedState = 'off' | 'flash' | 'on';
 export type StripButton = typeof stripButtons[number];
@@ -337,12 +339,16 @@ export function reaperVisibleTracks(
     }
   }
 
-  return visible.map(track => ({
-    track,
-    collapsed: track.is_folder && collapsedFolderIds.has(track.index),
-    hiddenCount: hiddenBy.get(track.index) ?? 0,
-    folderColor: ancestorColor.get(track.index) ?? null,
-  }));
+  return visible.map(track => {
+    const parent = track.parent_index !== null ? byIndex.get(track.parent_index) : undefined;
+    return {
+      track,
+      collapsed: track.is_folder && collapsedFolderIds.has(track.index),
+      hiddenCount: hiddenBy.get(track.index) ?? 0,
+      folderColor: ancestorColor.get(track.index) ?? null,
+      parentName: parent ? (parent.name.trim() || `Track ${parent.index}`) : null,
+    };
+  });
 }
 
 function parseReaperAction(value: unknown): ReaperAction | null {
@@ -398,6 +404,7 @@ function isReaperTrack(value: unknown): value is ReaperTrackSnapshot {
     && intInRange(value.folder_depth, 0, 255)
     && typeof value.is_folder === 'boolean'
     && (value.parent_index === null || nonNegInt(value.parent_index))
+    && (value.spacer_before === undefined || typeof value.spacer_before === 'boolean')
     && finiteInRange(value.volume_norm, 0, 1)
     && (value.db_tenths === null || intInRange(value.db_tenths, -32768, 32767))
     && finiteInRange(value.pan, -1, 1)

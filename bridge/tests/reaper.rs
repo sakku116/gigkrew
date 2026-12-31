@@ -24,7 +24,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 
 const TRACKS: &str = "TRANSPORT\t5\t12.5\t1\t0:12.500\t7.2.00\nTRACK\t0\tMASTER\t8\t1\t0\t0\t0\t1\t0\t0\t0\t0\t0\nTRACK\t1\tfoh bus\t1\t1\t0\t-100\t0\t1\t0\t1\t0\t0\t0x01123456\nTRACK\t2\tplayer bus\t1\t1\t0\t-600\t0\t1\t0\t0\t0\t0\t0\nTRACK\t3\tVox\\tLead\t78\t0\t-0.5\t0\t0\t1\t0\t0\t0\t0\t0\nTRACK\t4\tRoot\t0\t1\t0\t-300\t0\t1\t0\t0\t0\t0\t0\nMARKER_LIST\nMARKER\tVerse\t4\t12.5\t16909060\nMARKER_LIST_END\n";
-const FOLDERS: &str = "GET/TRACK/1/I_FOLDERDEPTH\t1\nGET/TRACK/2/I_FOLDERDEPTH\t1\nGET/TRACK/3/I_FOLDERDEPTH\t-2\nGET/TRACK/4/I_FOLDERDEPTH\t0\n";
+const FOLDERS: &str = "GET/TRACK/1/I_FOLDERDEPTH\t1\nGET/TRACK/1/I_SPACER\t1\nGET/TRACK/2/I_FOLDERDEPTH\t1\nGET/TRACK/2/I_SPACER\t0\nGET/TRACK/3/I_FOLDERDEPTH\t-2\nGET/TRACK/3/I_SPACER\t0\nGET/TRACK/4/I_FOLDERDEPTH\t0\nGET/TRACK/4/I_SPACER\t1\n";
 
 #[test]
 fn parses_tracks_folders_markers_and_sends() {
@@ -39,9 +39,14 @@ fn parses_tracks_folders_markers_and_sends() {
         snapshot
             .tracks
             .iter()
-            .map(|t| (t.index, t.folder_depth, t.parent_index))
+            .map(|t| (t.index, t.folder_depth, t.parent_index, t.spacer_before))
             .collect::<Vec<_>>(),
-        vec![(1, 0, None), (2, 1, Some(1)), (3, 2, Some(2)), (4, 0, None)]
+        vec![
+            (1, 0, None, true),
+            (2, 1, Some(1), false),
+            (3, 2, Some(2), false),
+            (4, 0, None, true),
+        ]
     );
     assert_eq!(snapshot.tracks[0].color.as_deref(), Some("#123456"));
     assert_eq!(snapshot.tracks[2].name, "Vox\tLead");

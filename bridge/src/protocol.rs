@@ -173,6 +173,8 @@ pub struct ReaperTrackSnapshot {
     pub folder_depth: u8,
     pub is_folder: bool,
     pub parent_index: Option<u32>,
+    #[serde(default)]
+    pub spacer_before: bool,
     pub volume_norm: f32,
     pub db_tenths: Option<i16>,
     pub pan: f32,

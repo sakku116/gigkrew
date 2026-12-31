@@ -1123,21 +1123,52 @@ h1 {
   box-shadow: inset 0 0 0 1px #cdf68033;
 }
 .reaper-strip[data-folder='true'] {
-  border-top-color: var(--track-color, var(--warning));
+  border-top: 6px solid var(--track-color, var(--warning));
+  box-shadow: inset 0 1px 0 #ffffff1f;
 }
 .reaper-strip[data-depth]:not([data-depth='0']) {
-  margin-top: var(--folder-indent, 8px);
-  border-left: 3px solid var(--folder-color, #5c7585);
+  margin-top: var(--folder-indent, 26px);
+  border-left: 4px solid var(--folder-color, #6f94aa);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--track-color, var(--folder-color, transparent)) 12%, #13191d) 0%,
+    #11161a 24%,
+    #0d1216 100%
+  );
 }
 .reaper-strip[data-depth]:not([data-depth='0'])::before {
   content: '';
   position: absolute;
-  top: calc(-1 * var(--folder-indent, 8px));
-  left: -3px;
-  width: 3px;
-  height: var(--folder-indent, 8px);
-  background: color-mix(in srgb, var(--folder-color, #5c7585) 55%, transparent);
+  top: calc(-1 * var(--folder-indent, 26px));
+  left: -8px;
+  right: -4px;
+  height: 8px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--folder-color, #6f94aa) 72%, #1d272e);
+  box-shadow: inset 0 1px 0 #ffffff33;
   pointer-events: none;
+}
+.reaper-strip[data-depth]:not([data-depth='0'])::after {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--folder-indent, 26px) + 8px);
+  left: -4px;
+  width: 4px;
+  height: calc(var(--folder-indent, 26px) - 8px);
+  background: color-mix(in srgb, var(--folder-color, #6f94aa) 58%, transparent);
+  pointer-events: none;
+}
+.reaper-spacer {
+  flex: 0 0 20px;
+  width: 20px;
+  margin: 4px 2px;
+  border-radius: 4px;
+  border-left: 1px solid #243038;
+  border-right: 1px solid #243038;
+  background:
+    linear-gradient(90deg, transparent 8px, #1e2830 8px, #1e2830 10px, transparent 10px),
+    linear-gradient(180deg, #0b1014, #080c0f);
+  box-shadow: inset 0 2px 6px #000000b3;
 }
 
 .reaper-header {
@@ -1192,12 +1223,17 @@ h1 {
   border-color: var(--warning);
 }
 .reaper-depth-tag {
-  padding: 1px 4px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--folder-color, #5c7585) 26%, #0c1215);
-  color: var(--quiet);
+  max-width: 74px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--folder-color, #6f94aa) 48%, transparent);
+  background: color-mix(in srgb, var(--folder-color, #6f94aa) 24%, #0c1215);
+  color: var(--text);
   font: 700 9px var(--mono);
-  letter-spacing: .04em;
+  letter-spacing: .02em;
 }
 .reaper-track-name-btn {
   width: 100%;

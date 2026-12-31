@@ -101,6 +101,7 @@ pub fn parse_reaper_response(body: &str, url: &str, fx_bridge_ready: bool) -> Re
         ..Default::default()
     };
     let mut depths = HashMap::new();
+    let mut spacers = HashMap::new();
     let mut marker_list = false;
     for line in body.lines() {
         let fields: Vec<_> = line.split('\t').collect();
@@ -202,6 +203,16 @@ pub fn parse_reaper_response(body: &str, url: &str, fx_bridge_ready: bool) -> Re
                     depths.insert(index, delta);
                 }
             }
+            [key, value, ..] if key.starts_with("GET/TRACK/") && key.ends_with("/I_SPACER") => {
+                if let (Some(index), Ok(flag)) = (
+                    key.strip_prefix("GET/TRACK/")
+                        .and_then(|s| s.strip_suffix("/I_SPACER"))
+                        .and_then(|s| s.parse::<u32>().ok()),
+                    value.parse::<i32>(),
+                ) {
+                    spacers.insert(index, flag > 0);
+                }
+            }
             _ => {}
         }
     }
@@ -210,6 +221,7 @@ pub fn parse_reaper_response(body: &str, url: &str, fx_bridge_ready: bool) -> Re
     for track in &mut snapshot.tracks {
         track.folder_depth = folders.len().min(u8::MAX as usize) as u8;
         track.parent_index = folders.last().copied();
+        track.spacer_before = spacers.get(&track.index).copied().unwrap_or(false);
         let delta = depths.get(&track.index).copied().unwrap_or(0);
         track.is_folder |= delta > 0;
         if delta > 0 {
@@ -471,19 +483,22 @@ impl ReaperClient {
         let folders = if let Some(cached) = cached {
             cached
         } else {
-            let commands = first
-                .tracks
-                .iter()
-                .map(|t| format!("GET/TRACK/{}/I_FOLDERDEPTH", t.index))
-                .collect::<Vec<_>>()
-                .join(";");
-            let folders = if commands.is_empty() {
-                String::new()
-            } else {
-                self.run_raw(&commands).await?
-            };
-            *self.folders.lock().unwrap() = Some((Instant::now(), signature, folders.clone()));
-            folders
+            let mut meta = String::new();
+            for chunk in first.tracks.chunks(40) {
+                let commands = chunk
+                    .iter()
+                    .map(|t| format!("GET/TRACK/{0}/I_FOLDERDEPTH;GET/TRACK/{0}/I_SPACER", t.index))
+                    .collect::<Vec<_>>()
+                    .join(";");
+                if !commands.is_empty() {
+                    if !meta.is_empty() {
+                        meta.push('\n');
+                    }
+                    meta.push_str(&self.run_raw(&commands).await?);
+                }
+            }
+            *self.folders.lock().unwrap() = Some((Instant::now(), signature, meta.clone()));
+            meta
         };
         body.push('\n');
         body.push_str(&folders);

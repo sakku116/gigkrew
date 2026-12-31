@@ -442,6 +442,7 @@ interface TrackStripProps {
   collapsed: boolean;
   hiddenCount: number;
   folderColor: string | null;
+  parentName: string | null;
   disabled: boolean;
   locked: boolean;
   send(command: RigCommand): void;
@@ -449,11 +450,14 @@ interface TrackStripProps {
   openInspector(track: number): void;
 }
 
+const FOLDER_INDENTS_PX = [0, 26, 48, 68, 84];
+
 function ReaperTrackStrip({
   track,
   collapsed,
   hiddenCount,
   folderColor,
+  parentName,
   disabled,
   locked,
   send,
@@ -470,7 +474,7 @@ function ReaperTrackStrip({
   const stripStyle: Record<string, string> = {};
   if (track.color) stripStyle['--track-color'] = track.color;
   if (folderColor) stripStyle['--folder-color'] = folderColor;
-  if (clampedDepth > 0) stripStyle['--folder-indent'] = `${clampedDepth * 8}px`;
+  if (clampedDepth > 0) stripStyle['--folder-indent'] = `${FOLDER_INDENTS_PX[clampedDepth]}px`;
 
   return (
     <section
@@ -498,8 +502,8 @@ function ReaperTrackStrip({
               <span>{collapsed && hiddenCount > 0 ? `+${hiddenCount}` : 'BUS'}</span>
             </button>
           ) : clampedDepth > 0 ? (
-            <span class="reaper-depth-tag" aria-label={`Folder depth ${track.folder_depth}`}>
-              {'L'.repeat(Math.min(clampedDepth, 3))}
+            <span class="reaper-depth-tag" title={parentName ?? `Folder depth ${track.folder_depth}`} aria-label={`Folder depth ${track.folder_depth}`}>
+              {'\u21b3'} {parentName ?? `D${track.folder_depth}`}
             </span>
           ) : null}
         </div>
@@ -630,20 +634,26 @@ export function ReaperDeck({ snapshot, disabled, locked, send, openInspector }: 
           {visible.length === 0 ? (
             <div class="reaper-empty">No tracks in current REAPER project.</div>
           ) : (
-            visible.map(entry => (
-              <ReaperTrackStrip
-                key={entry.track.index}
-                track={entry.track}
-                collapsed={entry.collapsed}
-                hiddenCount={entry.hiddenCount}
-                folderColor={entry.folderColor}
-                disabled={disabled}
-                locked={locked}
-                send={send}
-                toggleFolder={toggleFolder}
-                openInspector={openInspector}
-              />
-            ))
+            visible.flatMap(entry => {
+              const strip = (
+                <ReaperTrackStrip
+                  key={`t-${entry.track.index}`}
+                  track={entry.track}
+                  collapsed={entry.collapsed}
+                  hiddenCount={entry.hiddenCount}
+                  folderColor={entry.folderColor}
+                  parentName={entry.parentName}
+                  disabled={disabled}
+                  locked={locked}
+                  send={send}
+                  toggleFolder={toggleFolder}
+                  openInspector={openInspector}
+                />
+              );
+              return entry.track.spacer_before
+                ? [<div key={`sp-${entry.track.index}`} class="reaper-spacer" aria-hidden="true" />, strip]
+                : [strip];
+            })
           )}
         </div>
       </div>
