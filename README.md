@@ -21,6 +21,66 @@ flowchart LR
 - Live-safety features: one-tap Guard Mode (blocks accidental strip touches and requires a 600 ms hold on Mute, Master Fader, and Transport), optional Access Gate (4-digit PIN and scannable QR login token), and automatic WebSocket reconnect.
 - Built-in Demo Rig (`--demo`) with 16 simulated band tracks, folders, meters, sends, plugins, and markers for testing without MIDI hardware or an open DAW.
 
+## Install and update
+
+Install a prebuilt binary without needing Rust or Node.js. GigKrew does not silently install third-party drivers or DAW plugins during installation; run `gigkrew setup` afterwards if you want guided dependency checks and opt-in setup for your OS and DAW.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/sakku116/gigkrew/main/scripts/install.ps1 | iex
+```
+
+This verifies the SHA-256 checksum, installs `gigkrew.exe` and `setup-reaper.ps1` into `%LOCALAPPDATA%\GigKrew\bin`, and adds that folder to your User `PATH`.
+
+Or install via Scoop:
+
+```powershell
+scoop bucket add gigkrew https://github.com/sakku116/gigkrew
+scoop install gigkrew
+```
+
+### macOS (Apple Silicon) and Linux (`x86_64`)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sakku116/gigkrew/main/scripts/install.sh | sh
+```
+
+This verifies the SHA-256 checksum and installs `gigkrew` into `$HOME/.local/bin` (override with `GIGKREW_INSTALL_DIR` or pin a release with `GIGKREW_VERSION`).
+
+Or install via Homebrew (tap available after the first public release):
+
+```sh
+brew install sakku116/tap/gigkrew
+```
+
+### Guided dependency setup
+
+Check your MIDI ports and DAW setup at any time without making network requests:
+
+```sh
+gigkrew setup --check
+```
+
+Or run the interactive opt-in setup (supports multiple DAWs, skips dependencies your OS or DAW does not need, and can fetch the latest upstream DrivenByMoss for REAPER):
+
+```sh
+gigkrew setup
+gigkrew setup --reaper
+gigkrew setup --daw reaper --daw ableton
+```
+
+### Updating
+
+GigKrew performs zero background update checks at startup, so stage laptops stay completely offline during shows. When you want to check for or install a new release manually:
+
+```sh
+gigkrew update --check
+gigkrew update
+```
+
+If you installed via a package manager, update through that package manager instead (`scoop update gigkrew` or `brew upgrade gigkrew`) so it stays in sync.
+
 ## Quickstart with the Demo Rig
 
 You need Node.js (20+) and Rust (1.85+) to build from source. From the repository root:
@@ -50,9 +110,9 @@ cargo build --release --manifest-path bridge/Cargo.toml
 .\bridge\target\release\gigkrew.exe --demo
 ```
 
-### CLI options
+### CLI options and subcommands
 
-| Flag | Default | Description |
+| Command or flag | Default | Description |
 | --- | --- | --- |
 | `--demo` | off | Start with the built-in 16-track Demo Rig instead of live MIDI. |
 | `--midi-in <PORT>` | none | Live MIDI input port name (`DAW-to-GigKrew`). Must be paired with `--midi-out`. |
@@ -61,22 +121,20 @@ cargo build --release --manifest-path bridge/Cargo.toml
 | `--web-dir <PATH>` | embedded | Serve a built Surface directory from disk instead of the embedded bundle. |
 | `--pin <4 DIGITS>` | random | Set a fixed 4-digit Access Gate PIN instead of generating one at startup. |
 | `--no-auth` | off | Disable the Access Gate. Use only on a private, trusted network. |
+| `setup [--check] [--reaper] [--daw <DAW>]` | interactive | Inspect host MIDI/REAPER diagnostics and run opt-in DAW dependency setup. |
+| `update [--check] [--version <TAG>]` | latest | Explicitly check for or install a SHA-256 verified release binary. |
 
 ## Live setup with REAPER
 
 Stock REAPER MCU does not expose plugin parameter editing, so GigKrew pairs with the free DrivenByMoss extension.
 
-1. Create two separate virtual MIDI loopback ports on your DAW laptop (for example via loopMIDI or Windows MIDI Services Tools): `GigKrew-to-DAW` and `DAW-to-GigKrew`.
-2. On Windows, run the helper script to check your MIDI ports and fetch DrivenByMoss for REAPER:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\setup-reaper.ps1
-   ```
-   Pass `-CheckOnly` if you only want to inspect existing ports and `UserPlugins` without downloading anything.
+1. Run `gigkrew setup --reaper` to check your MIDI ports, get Windows loopback instructions if needed, and optionally install the latest upstream DrivenByMoss into REAPER `UserPlugins` (or use `powershell -ExecutionPolicy Bypass -File .\scripts\setup-reaper.ps1` on Windows).
+2. Create two separate virtual MIDI loopback ports on your DAW laptop (for example via loopMIDI or Windows MIDI Services Tools on Windows, or IAC Driver on macOS): `GigKrew-to-DAW` and `DAW-to-GigKrew`.
 3. In REAPER preferences under Control/OSC/web, add a DrivenByMoss Mackie MCU surface. Set its MIDI input to `GigKrew-to-DAW` and its MIDI output to `DAW-to-GigKrew`. Set **Main display** to **7 characters** and **VU meters** to **Mackie**.
-4. Run `gigkrew.exe` without `--demo`, open the Surface, tap the MIDI badge in the top bar, and choose input `DAW-to-GigKrew` and output `GigKrew-to-DAW` (or pass `--midi-in DAW-to-GigKrew --midi-out GigKrew-to-DAW` at launch).
+4. Run `gigkrew` without `--demo`, open the Surface, tap the MIDI badge in the top bar, and choose input `DAW-to-GigKrew` and output `GigKrew-to-DAW` (or pass `--midi-in DAW-to-GigKrew --midi-out GigKrew-to-DAW` at launch).
 5. Verify faders, meters, banking, sends, and transport at safe monitor levels before soundcheck.
 
-Never select the same port name for both input and output, and never route the two virtual ports into each other. A MIDI feedback loop can flood the DAW. Keep these control-surface ports disabled for ordinary track MIDI recording.
+Never select the same port name for both input and output, and never route the two virtual ports into each other. A MIDI feedback loop can flood the DAW. Keep these control-surface ports disabled under Audio -> MIDI Devices so control messages never trigger instrument or electronic drum tracks.
 
 ## Using other DAWs
 

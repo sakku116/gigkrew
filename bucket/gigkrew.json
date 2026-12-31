@@ -1,0 +1,27 @@
+{
+  "version": "0.1.0",
+  "description": "Universal mobile DAW remote and live mixing companion",
+  "homepage": "https://github.com/sakku116/gigkrew",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/sakku116/gigkrew/releases/download/v0.1.0/gigkrew-v0.1.0-windows-x86_64.zip",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "bin": [
+    "gigkrew.exe"
+  ],
+  "checkver": {
+    "github": "https://github.com/sakku116/gigkrew"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/sakku116/gigkrew/releases/download/v$version/gigkrew-v$version-windows-x86_64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}
