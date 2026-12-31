@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io,
     path::PathBuf,
     sync::{
@@ -31,8 +32,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::{
     engine::MixerEngine,
     protocol::{
-        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, ReaperSnapshot,
-        RigCommand, STRIP_COUNT, ServerEvent, Wire,
+        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, ReaperAction,
+        ReaperSnapshot, RigCommand, STRIP_COUNT, ServerEvent, Wire,
     },
     reaper::{ReaperClient, encode_reaper_command},
     setup::{HostDiagnostics, default_reaper_plugins_dir, probe_diagnostics},
@@ -184,6 +185,8 @@ pub struct BridgeState {
     access_gate: Mutex<AccessGate>,
     reaper: Mutex<Option<(ReaperClient, ReaperSnapshot)>>,
     reaper_poll: tokio::sync::Notify,
+    reaper_drag: Mutex<HashMap<(u32, u8), (ReaperClient, ReaperAction)>>,
+    reaper_drag_notify: tokio::sync::Notify,
 }
 
 struct ActiveMixer {
@@ -286,6 +289,43 @@ impl BridgeState {
             access_gate: Mutex::new(AccessGate::disabled()),
             reaper: Mutex::new(None),
             reaper_poll: tokio::sync::Notify::new(),
+            reaper_drag: Mutex::new(HashMap::new()),
+            reaper_drag_notify: tokio::sync::Notify::new(),
+        });
+        let drag_weak = Arc::downgrade(&state);
+        tokio::spawn(async move {
+            loop {
+                let Some(state) = drag_weak.upgrade() else { break };
+                state.reaper_drag_notify.notified().await;
+                loop {
+                    let batch: HashMap<(u32, u8), (ReaperClient, ReaperAction)> =
+                        std::mem::take(&mut *state.reaper_drag.lock().unwrap());
+                    if batch.is_empty() {
+                        break;
+                    }
+                    for (_, (reaper, action)) in batch {
+                        let still_active = state.selection.lock().unwrap().mode == BridgeMode::Reaper
+                            && state
+                                .reaper
+                                .lock()
+                                .unwrap()
+                                .as_ref()
+                                .is_some_and(|(current, _)| current.same_session(&reaper));
+                        if !still_active {
+                            continue;
+                        }
+                        let is_end = matches!(
+                            action,
+                            ReaperAction::SetVolume { touch_end: true, .. }
+                                | ReaperAction::SetPan { touch_end: true, .. }
+                        );
+                        let _ = reaper.send_command(&encode_reaper_command(&action)).await;
+                        if is_end {
+                            state.reaper_poll.notify_one();
+                        }
+                    }
+                }
+            }
         });
         let weak = Arc::downgrade(&state);
         tokio::spawn(async move {
@@ -1354,16 +1394,34 @@ async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
                 let outcome = match next {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
                         Ok(Wire::V1(RigCommand::Reaper { action })) => {
-                            let _guard = state.switch_lock.lock().await;
-                            let reaper = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
-                                state.reaper.lock().unwrap().as_ref().map(|(client, _)| client.clone())
-                            } else { None };
-                            if let Some(reaper) = reaper {
-                                match reaper.send_command(&encode_reaper_command(&action)).await {
-                                    Ok(()) => { state.reaper_poll.notify_one(); CommandOutcome::Ok }
-                                    Err(message) => CommandOutcome::Error { message, resync: false },
+                            let drag_key = match &action {
+                                ReaperAction::SetVolume { track, .. } => Some((*track, 0u8)),
+                                ReaperAction::SetPan { track, .. } => Some((*track, 1u8)),
+                                _ => None,
+                            };
+                            if let Some(key) = drag_key {
+                                let reaper = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
+                                    state.reaper.lock().unwrap().as_ref().map(|(client, _)| client.clone())
+                                } else { None };
+                                if let Some(reaper) = reaper {
+                                    state.reaper_drag.lock().unwrap().insert(key, (reaper, action));
+                                    state.reaper_drag_notify.notify_one();
+                                    CommandOutcome::Ok
+                                } else {
+                                    CommandOutcome::Error { message: "REAPER is not active".into(), resync: false }
                                 }
-                            } else { CommandOutcome::Error { message: "REAPER is not active".into(), resync: false } }
+                            } else {
+                                let _guard = state.switch_lock.lock().await;
+                                let reaper = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
+                                    state.reaper.lock().unwrap().as_ref().map(|(client, _)| client.clone())
+                                } else { None };
+                                if let Some(reaper) = reaper {
+                                    match reaper.send_command(&encode_reaper_command(&action)).await {
+                                        Ok(()) => { state.reaper_poll.notify_one(); CommandOutcome::Ok }
+                                        Err(message) => CommandOutcome::Error { message, resync: false },
+                                    }
+                                } else { CommandOutcome::Error { message: "REAPER is not active".into(), resync: false } }
+                            }
                         }
                         Ok(Wire::V1(command)) => state.command(client, command),
                         Err(_) => CommandOutcome::Error {

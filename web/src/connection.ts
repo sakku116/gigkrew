@@ -46,7 +46,7 @@ export interface RigState {
 type Listener = (state: RigState) => void;
 type ScheduleFrame = (callback: () => void) => void;
 const TOUCH_REFRESH_MS = 1_000;
-const REAPER_SETTLE_MS = 450;
+const REAPER_SETTLE_MS = 700;
 const REAPER_SETTLE_EPSILON = 0.005;
 
 export interface ConnectionOptions {
