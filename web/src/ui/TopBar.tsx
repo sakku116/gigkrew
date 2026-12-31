@@ -38,7 +38,6 @@ interface Props {
   togglePanel(): void;
   locked: boolean;
   toggleLock(): void;
-  onClose?: () => void;
 }
 
 export function TopBar({
@@ -55,7 +54,6 @@ export function TopBar({
   togglePanel,
   locked,
   toggleLock,
-  onClose,
 }: Props) {
   const reaper = state.reaperSnapshot ?? null;
   const mode = reaper
@@ -180,7 +178,6 @@ export function TopBar({
             <div><b>{mode}</b><small>{statusLabel}</small></div>
           </div>
           {state.status === 'disconnected' && <button type="button" onClick={reconnect}>Reconnect</button>}
-          {onClose && <button type="button" onClick={onClose} aria-label="Hide app top panel">Close</button>}
         </div>
       </div>
       {!reaper && (

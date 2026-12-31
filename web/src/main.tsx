@@ -111,7 +111,6 @@ function Surface() {
       togglePanel={() => setPanelOpen(open => !open)}
       locked={locked}
       toggleLock={() => setLocked(value => !value)}
-      onClose={mobileReaper ? () => setTopOpen(false) : undefined}
     />
   );
   return (
