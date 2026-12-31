@@ -37,7 +37,7 @@ export class BrowserSocketAdapter implements SocketAdapter {
 }
 
 export interface RigState {
-  status: 'disconnected' | 'connecting' | 'connected';
+  status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'auth_required';
   snapshot: MixerSnapshot | null;
   error: string | null;
 }
@@ -45,6 +45,14 @@ export interface RigState {
 type Listener = (state: RigState) => void;
 type ScheduleFrame = (callback: () => void) => void;
 const TOUCH_REFRESH_MS = 1_000;
+
+export interface ConnectionOptions {
+  fetch?: typeof fetch;
+  storage?: Storage;
+  schedule?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>;
+  cancel?: (timer: ReturnType<typeof setTimeout>) => void;
+  token?: string | null;
+}
 
 export class RigConnection {
   private socket: SocketHandle | null = null;
@@ -55,34 +63,123 @@ export class RigConnection {
   private readonly touched = new Map<number, FaderSnapshot>();
   private readonly listeners = new Set<Listener>();
   private state: RigState = { status: 'disconnected', snapshot: null, error: null };
+  private url = '';
+  private token: string | null;
+  private retry = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private stopped = true;
 
   constructor(
     private readonly adapter: SocketAdapter,
     private readonly scheduleFrame: ScheduleFrame = callback => requestAnimationFrame(callback),
-  ) {}
+    private readonly options: ConnectionOptions = {},
+  ) {
+    this.token = options.token ?? options.storage?.getItem('gigkrew_token') ?? null;
+    if (options.token) options.storage?.setItem('gigkrew_token', options.token);
+  }
 
   connect(url: string): void {
+    this.url = url;
+    this.stopped = false;
+    this.retry = 0;
+    this.attempt(false);
+  }
+
+  private attempt(reconnecting: boolean): void {
+    this.clearRetry();
     this.resetSocket();
     const generation = this.generation;
-    this.update({ status: 'connecting', error: null, snapshot: null });
+    this.update({ status: reconnecting ? 'reconnecting' : 'connecting', error: null, snapshot: null });
+    if (this.options.fetch) {
+      void this.checkAuth(generation);
+    } else {
+      this.openSocket(generation);
+    }
+  }
+
+  private async checkAuth(generation: number): Promise<void> {
     try {
-      this.socket = this.adapter.open(url, {
+      const response = await this.options.fetch!('/api/auth/status', { headers: this.authHeaders() });
+      if (this.generation !== generation || this.stopped) return;
+      if (response.status === 401) { this.requireAuth(); return; }
+      if (!response.ok) throw new Error('Auth status unavailable');
+      const status = await response.json() as { auth_required: boolean; authenticated: boolean };
+      if (this.generation !== generation || this.stopped) return;
+      if (status.auth_required && !status.authenticated) { this.requireAuth(); return; }
+      this.openSocket(generation);
+    } catch {
+      if (this.generation === generation && !this.stopped) this.scheduleReconnect();
+    }
+  }
+
+  private openSocket(generation: number): void {
+    const url = new URL(this.url);
+    if (this.token) url.searchParams.set('token', this.token);
+    try {
+      this.socket = this.adapter.open(url.href, {
         open: () => {
-          if (this.generation === generation) this.update({ status: 'connected' });
+          if (this.generation === generation) { this.retry = 0; this.update({ status: 'connected' }); }
         },
         message: text => {
           if (this.generation === generation) this.receive(text);
         },
         close: error => {
-          if (this.generation === generation) this.disconnect(error);
+          if (this.generation === generation && !this.stopped) this.scheduleReconnect(error);
         },
       });
     } catch {
-      this.disconnect('Could not open a Bridge connection');
+      this.scheduleReconnect('Could not open a Bridge connection');
     }
   }
 
+  private scheduleReconnect(error: string | null = null): void {
+    this.resetSocket();
+    this.update({ status: 'reconnecting', error, snapshot: null });
+    const delay = Math.min(500 * 2 ** this.retry++, 5000);
+    this.retryTimer = (this.options.schedule ?? setTimeout)(() => this.attempt(true), delay);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== undefined) (this.options.cancel ?? clearTimeout)(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  private requireAuth(): void {
+    this.clearRetry();
+    this.resetSocket();
+    this.update({ status: 'auth_required', snapshot: null, error: null });
+  }
+
+  private authHeaders(): Record<string, string> {
+    return this.token ? { Authorization: `Bearer ${this.token}` } : {};
+  }
+
+  async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (this.token) headers.set('Authorization', `Bearer ${this.token}`);
+    const generation = this.generation;
+    const response = await (this.options.fetch ?? fetch)(path, { ...init, headers });
+    if (response.status === 401 && generation === this.generation && !this.stopped) this.requireAuth();
+    return response;
+  }
+
+  async login(pin: string): Promise<boolean> {
+    const response = await (this.options.fetch ?? fetch)('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
+    });
+    if (!response.ok) return false;
+    const result = await response.json() as { token: string };
+    this.token = result.token;
+    this.options.storage?.setItem('gigkrew_token', result.token);
+    this.stopped = false;
+    this.retry = 0;
+    this.attempt(false);
+    return true;
+  }
+
   disconnect(error: string | null = null): void {
+    this.stopped = true;
+    this.clearRetry();
     this.resetSocket();
     this.update({ status: 'disconnected', error, snapshot: null });
   }
@@ -211,7 +308,7 @@ export class RigConnection {
     try {
       this.socket?.send(serializeCommand(command));
     } catch {
-      this.disconnect('Connection to the Bridge was lost');
+      if (!this.stopped) this.scheduleReconnect('Connection to the Bridge was lost');
     }
   }
 

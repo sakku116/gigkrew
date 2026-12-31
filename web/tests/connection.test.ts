@@ -141,7 +141,7 @@ describe('RigConnection', () => {
     test.rig.send(move(0, 5_000));
     const old = test.adapter.latest;
     old.handlers.close();
-    expect(test.latest.status).toBe('disconnected');
+    expect(test.latest.status).toBe('reconnecting');
     test.rig.send(mute);
     test.rig.connect('ws://test/ws');
     test.open();
@@ -160,5 +160,57 @@ describe('RigConnection', () => {
     test.adapter.latest.handlers.message(JSON.stringify(fixtures.events[1]));
     expect(test.latest.error).toBe(fixtures.events[1].message);
     expect(test.latest.snapshot).toEqual(seed);
+  });
+});
+
+
+describe('reconnect and Access Gate', () => {
+  it('backs off to five seconds and resyncs after reconnect', () => {
+    const adapter = new FakeSocketAdapter();
+    const timers: { callback: () => void; delay: number }[] = [];
+    const rig = new RigConnection(adapter, () => {}, {
+      token: 'abc',
+      schedule: (callback, delay) => { timers.push({ callback, delay }); return timers.length as unknown as ReturnType<typeof setTimeout>; },
+      cancel: () => {},
+    });
+    let latest: RigState | undefined;
+    rig.subscribe(state => { latest = state; });
+    rig.connect('ws://test/ws');
+    expect(adapter.latest.url).toBe('ws://test/ws?token=abc');
+    for (const delay of [500, 1000, 2000, 4000, 5000, 5000]) {
+      adapter.latest.handlers.close();
+      expect(timers.at(-1)?.delay).toBe(delay);
+      timers.at(-1)!.callback();
+    }
+    adapter.latest.handlers.open();
+    adapter.latest.handlers.message(JSON.stringify({ v: 'v1', type: 'snapshot', snapshot: seed }));
+    expect(latest?.status).toBe('connected');
+    expect(latest?.snapshot).toEqual(seed);
+    rig.disconnect();
+  });
+
+  it('stops retrying for auth and reconnects after PIN login', async () => {
+    const adapter = new FakeSocketAdapter();
+    const schedule = vi.fn();
+    let authenticated = false;
+    const fetcher = vi.fn(async (path: string | URL | Request) => {
+      if (path === '/api/auth/login') {
+        authenticated = true;
+        return new Response(JSON.stringify({ ok: true, token: 'new-token' }));
+      }
+      return new Response(JSON.stringify({ auth_required: true, authenticated }));
+    }) as typeof fetch;
+    const rig = new RigConnection(adapter, () => {}, { fetch: fetcher, schedule });
+    let latest: RigState | undefined;
+    rig.subscribe(state => { latest = state; });
+    rig.connect('ws://test/ws');
+    await vi.waitFor(() => expect(latest?.status).toBe('auth_required'));
+    expect(schedule).not.toHaveBeenCalled();
+    expect(await rig.login('1234')).toBe(true);
+    await vi.waitFor(() => expect(adapter.latest?.url).toBe('ws://test/ws?token=new-token'));
+    adapter.latest.handlers.open();
+    adapter.latest.handlers.message(JSON.stringify({ v: 'v1', type: 'snapshot', snapshot: seed }));
+    expect(latest?.snapshot).toEqual(seed);
+    rig.disconnect();
   });
 });

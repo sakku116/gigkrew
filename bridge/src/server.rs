@@ -11,13 +11,15 @@ use std::{
 use axum::{
     Json, Router,
     extract::{
-        State, WebSocketUpgrade,
+        Request, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::StatusCode,
-    response::Response,
-    routing::{get, post},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
 };
+use subtle::ConstantTimeEq;
 use tokio::{
     net::TcpListener,
     sync::{mpsc::UnboundedReceiver, watch},
@@ -42,6 +44,96 @@ pub struct BridgeConfig {
     pub web_dir: PathBuf,
     pub transport: Arc<dyn MidiTransport>,
     pub midi_ports: Option<(String, String)>,
+    pub access_gate: AccessGate,
+}
+
+#[derive(Clone)]
+pub struct AccessGate {
+    pin: Option<String>,
+    token: String,
+    failed_logins: u32,
+    retry_after: Option<Instant>,
+}
+
+impl AccessGate {
+    pub fn disabled() -> Self {
+        Self {
+            pin: None,
+            token: String::new(),
+            failed_logins: 0,
+            retry_after: None,
+        }
+    }
+
+    pub fn enabled(pin: Option<String>) -> io::Result<Self> {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+        let pin = match pin {
+            Some(pin) if pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()) => pin,
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "PIN must be four digits",
+                ));
+            }
+            None => {
+                let mut value = [0u8; 2];
+                loop {
+                    getrandom::fill(&mut value).map_err(io::Error::other)?;
+                    let n = u16::from_le_bytes(value);
+                    if n < 60000 {
+                        break format!("{:04}", n % 10000);
+                    }
+                }
+            }
+        };
+        Ok(Self {
+            pin: Some(pin),
+            token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            failed_logins: 0,
+            retry_after: None,
+        })
+    }
+
+    fn matches(&self, value: &str) -> bool {
+        value.as_bytes().ct_eq(self.token.as_bytes()).into()
+    }
+
+    fn authenticated(&self, request: &Request) -> bool {
+        if self.pin.is_none() {
+            return true;
+        }
+        let bearer = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let cookie = request
+            .headers()
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                v.split(';')
+                    .map(str::trim)
+                    .find_map(|v| v.strip_prefix("gigkrew_session="))
+            });
+        let query = request
+            .uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|v| v.strip_prefix("token=")));
+        [bearer, cookie, query]
+            .into_iter()
+            .flatten()
+            .any(|v| self.matches(v))
+    }
+}
+
+pub fn render_qr(url: &str) -> Result<String, qrcode::types::QrError> {
+    use qrcode::render::unicode;
+    Ok(qrcode::QrCode::new(url)?
+        .render::<unicode::Dense1x2>()
+        .quiet_zone(true)
+        .build())
 }
 
 const SELECT_TIMEOUT_MS: u64 = 5_000;
@@ -56,6 +148,7 @@ pub struct BridgeState {
     web_dir: PathBuf,
     started: Instant,
     next_client: AtomicU64,
+    access_gate: Mutex<AccessGate>,
 }
 
 struct ActiveMixer {
@@ -151,6 +244,7 @@ impl BridgeState {
             web_dir,
             started: Instant::now(),
             next_client: AtomicU64::new(0),
+            access_gate: Mutex::new(AccessGate::disabled()),
         });
         let weak_state = Arc::downgrade(&state);
         let mut generations = state.generations.subscribe();
@@ -177,6 +271,11 @@ impl BridgeState {
             }
         });
         state
+    }
+
+    pub fn with_access_gate(self: Arc<Self>, gate: AccessGate) -> Arc<Self> {
+        *self.access_gate.lock().unwrap() = gate;
+        self
     }
 
     fn activate(
@@ -491,15 +590,109 @@ impl BridgeState {
 pub fn build_router(state: Arc<BridgeState>) -> Router {
     let static_files =
         ServeDir::new(&state.web_dir).fallback(ServeFile::new(state.web_dir.join("index.html")));
-    // shortcut: Access Gate middleware wraps /ws and /api/midi/* in Ticket #7
-    Router::new()
+    let protected = Router::new()
         .route("/ws", get(upgrade))
         .route("/api/midi/status", get(midi_status))
         .route("/api/midi/connect", post(midi_connect))
         .route("/api/midi/disconnect", post(midi_disconnect))
         .route("/api/midi/demo", post(midi_demo))
+        .route("/api/midi/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+    Router::new()
+        .merge(protected)
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/login", post(auth_login))
         .fallback_service(static_files)
         .with_state(state)
+}
+
+async fn require_auth(
+    State(state): State<Arc<BridgeState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    // Browser cookies must not authorize a WebSocket opened by another origin.
+    if request.uri().path() == "/ws" {
+        if let Some(origin) = request.headers().get(header::ORIGIN) {
+            let matches_host = origin
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<axum::http::Uri>().ok())
+                .and_then(|uri| {
+                    uri.authority()
+                        .map(|authority| authority.as_str().to_owned())
+                })
+                .zip(
+                    request
+                        .headers()
+                        .get(header::HOST)
+                        .and_then(|value| value.to_str().ok()),
+                )
+                .is_some_and(|(origin, host)| origin.eq_ignore_ascii_case(host));
+            if !matches_host {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+        }
+    }
+    let allowed = state.access_gate.lock().unwrap().authenticated(&request);
+    if allowed {
+        next.run(request).await
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+async fn auth_status(
+    State(state): State<Arc<BridgeState>>,
+    request: Request,
+) -> Json<serde_json::Value> {
+    let gate = state.access_gate.lock().unwrap();
+    Json(
+        serde_json::json!({ "auth_required": gate.pin.is_some(), "authenticated": gate.authenticated(&request) }),
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct Login {
+    pin: Option<String>,
+    token: Option<String>,
+}
+
+async fn auth_login(State(state): State<Arc<BridgeState>>, Json(login): Json<Login>) -> Response {
+    let mut gate = state.access_gate.lock().unwrap();
+    let valid_pin = gate
+        .pin
+        .as_ref()
+        .zip(login.pin.as_ref())
+        .is_some_and(|(expected, actual)| bool::from(expected.as_bytes().ct_eq(actual.as_bytes())));
+    let valid_token = login.token.as_deref().is_some_and(|v| gate.matches(v));
+    if gate
+        .retry_after
+        .is_some_and(|until| Instant::now() >= until)
+    {
+        gate.retry_after = None;
+        gate.failed_logins = 0;
+    }
+    if gate.pin.is_some() && !valid_token && (!valid_pin || gate.retry_after.is_some()) {
+        if gate.retry_after.is_none() {
+            gate.failed_logins += 1;
+            if gate.failed_logins >= 5 {
+                gate.retry_after = Some(Instant::now() + Duration::from_secs(30));
+            }
+        }
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    gate.failed_logins = 0;
+    gate.retry_after = None;
+    let cookie = format!(
+        "gigkrew_session={}; HttpOnly; SameSite=Lax; Path=/",
+        gate.token
+    );
+    (
+        [(header::SET_COOKIE, cookie)],
+        Json(serde_json::json!({ "ok": true, "token": gate.token })),
+    )
+        .into_response()
 }
 
 async fn midi_status(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
@@ -572,10 +765,28 @@ async fn midi_demo(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
 pub async fn serve(config: BridgeConfig) -> io::Result<()> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.port)).await?;
     let port = listener.local_addr()?.port();
+    let ip = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect("8.8.8.8:80")?;
+            socket.local_addr()
+        })
+        .ok()
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_else(|| "localhost".into());
+    let mut url = format!("http://{ip}:{port}/");
+    if let Some(pin) = &config.access_gate.pin {
+        url.push_str(&format!("?token={}", config.access_gate.token));
+        println!("Access Gate PIN: {pin}");
+    } else {
+        println!("Access Gate: DISABLED (--no-auth)");
+    }
+    println!("GigKrew Bridge: {url}");
     println!(
-        "GigKrew Bridge: http://localhost:{port} (use this laptop's LAN IP from another device)"
+        "{}",
+        render_qr(&url).map_err(|e| io::Error::other(format!("QR: {e:?}")))?
     );
-    let state = BridgeState::new(config.mode, config.transport, config.web_dir);
+    let state = BridgeState::new(config.mode, config.transport, config.web_dir)
+        .with_access_gate(config.access_gate);
     if let Some((input, output)) = config.midi_ports {
         state
             .live

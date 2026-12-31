@@ -1,5 +1,7 @@
 import type { RigState } from '../connection';
+import { guardRule } from '../guard';
 import type { NavigationButton, RigCommand, TransportButton } from '../protocol';
+import { HoldButton } from './HoldButton';
 
 interface Props {
   state: RigState;
@@ -10,6 +12,8 @@ interface Props {
   openSetup(): void;
   markersOpen: boolean;
   toggleMarkers(): void;
+  locked: boolean;
+  toggleLock(): void;
 }
 
 export function TopBar({
@@ -21,6 +25,8 @@ export function TopBar({
   openSetup,
   markersOpen,
   toggleMarkers,
+  locked,
+  toggleLock,
 }: Props) {
   const mode = state.snapshot?.mode === 'demo' ? 'Demo Rig' : state.snapshot?.mode === 'live' ? 'Live Rig' : 'Bridge';
   const status = state.status === 'connected' && !state.snapshot ? 'Syncing' : state.status;
@@ -34,26 +40,28 @@ export function TopBar({
         aria-label={label}
         class="led nav-button"
         data-led={state.snapshot?.navigation[kind] ?? 'off'}
-        disabled={disabled}
+        disabled={disabled || locked}
         onClick={() => send({ type: 'button', button: { kind } })}
       >{arrow}</button>
     );
   }
 
   function transport(kind: TransportButton, label: string, symbol: string) {
+    const rule = guardRule(locked, kind === 'marker_mode' ? 'navigation' : 'transport');
     return (
-      <button
-        type="button"
-        aria-label={label}
-        aria-pressed={kind === 'marker_mode' ? markersOpen : undefined}
-        class={`led transport-button ${kind}`}
-        data-led={state.snapshot?.transport[kind] ?? 'off'}
-        disabled={disabled}
-        onClick={() => {
+      <HoldButton
+        label={symbol}
+        accessibleLabel={label}
+        className={`led transport-button ${kind}`}
+        led={state.snapshot?.transport[kind] ?? 'off'}
+        pressed={kind === 'marker_mode' ? markersOpen : undefined}
+        disabled={disabled || rule === 'blocked'}
+        hold={rule === 'hold'}
+        action={() => {
           send({ type: 'button', button: { kind } });
           if (kind === 'marker_mode') toggleMarkers();
         }}
-      >{symbol}</button>
+      />
     );
   }
 
@@ -87,10 +95,11 @@ export function TopBar({
         </div>
       </div>
       <div class="connection">
+        <button type="button" aria-pressed={locked} class="guard-toggle" onClick={toggleLock}>{locked ? 'Guard locked' : 'Lock'}</button>
         <button type="button" onClick={openSetup} aria-label={`MIDI setup: ${midiLabel}`}>{midiLabel}</button>
         <div class="connection-badge" data-status={status} role="status">
           <span class="status-dot" aria-hidden="true" />
-          <div><b>{mode}</b><small>{status}</small></div>
+          <div><b>{mode}</b><small>{status === 'reconnecting' ? 'Reconnecting...' : status === 'auth_required' ? 'Access Gate' : status.charAt(0).toUpperCase() + status.slice(1)}</small></div>
         </div>
         {state.status === 'disconnected' && <button type="button" onClick={reconnect}>Reconnect</button>}
       </div>

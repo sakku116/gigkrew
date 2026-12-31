@@ -26,6 +26,7 @@ export function Fader({ fader, label, level, disabled, send }: Props) {
     if (!disabled || !gesture.current) return;
     const { id } = gesture.current;
     gesture.current = null;
+    send({ type: 'fader_touch', fader, touched: false });
     if (input.current?.hasPointerCapture(id)) input.current.releasePointerCapture(id);
   }, [disabled]);
 

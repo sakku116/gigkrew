@@ -3,7 +3,7 @@ use std::{env, error::Error, io, path::PathBuf, sync::Arc};
 use clap::Parser;
 use gigkrew_bridge::{
     protocol::BridgeMode,
-    server::{BridgeConfig, serve},
+    server::{AccessGate, BridgeConfig, serve},
     transport::{MidiTransport, demo::DemoRigAdapter, midir::MidirAdapter},
 };
 
@@ -21,6 +21,12 @@ struct Args {
     port: u16,
     #[arg(long)]
     web_dir: Option<PathBuf>,
+    /// Disable the Access Gate (unsafe on shared networks).
+    #[arg(long, conflicts_with = "pin")]
+    no_auth: bool,
+    /// Override the randomly generated four-digit Access Gate PIN.
+    #[arg(long)]
+    pin: Option<String>,
 }
 
 #[tokio::main]
@@ -52,6 +58,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         web_dir,
         transport,
         midi_ports: args.midi_in.zip(args.midi_out),
+        access_gate: if args.no_auth {
+            AccessGate::disabled()
+        } else {
+            AccessGate::enabled(args.pin)?
+        },
     })
     .await?;
     Ok(())
