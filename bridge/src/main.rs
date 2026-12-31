@@ -17,6 +17,9 @@ struct Args {
     /// Start the built-in Demo Rig.
     #[arg(long, conflicts_with_all = ["midi_in", "midi_out"])]
     demo: bool,
+    /// Connect directly to the REAPER web interface.
+    #[arg(long, conflicts_with_all = ["demo", "midi_in", "midi_out"])]
+    reaper: Option<String>,
     #[arg(long, requires = "midi_out")]
     midi_in: Option<String>,
     #[arg(long, requires = "midi_in")]
@@ -111,7 +114,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .into());
     }
     let web_dir = args.web_dir.unwrap_or_default();
-    let mode = if args.demo {
+    let mode = if args.reaper.is_some() {
+        BridgeMode::Reaper
+    } else if args.demo {
         BridgeMode::Demo
     } else {
         BridgeMode::Live
@@ -127,6 +132,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         web_dir,
         transport,
         midi_ports: args.midi_in.zip(args.midi_out),
+        reaper_url: args.reaper,
         access_gate: if args.no_auth {
             AccessGate::disabled()
         } else {

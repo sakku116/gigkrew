@@ -11,7 +11,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{
-        Request, State, WebSocketUpgrade,
+        Path, Request, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{StatusCode, header},
@@ -31,9 +31,10 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::{
     engine::MixerEngine,
     protocol::{
-        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, RigCommand, STRIP_COUNT,
-        ServerEvent, Wire,
+        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, ReaperSnapshot,
+        RigCommand, STRIP_COUNT, ServerEvent, Wire,
     },
+    reaper::{ReaperClient, encode_reaper_command},
     setup::{HostDiagnostics, default_reaper_plugins_dir, probe_diagnostics},
     transport::{
         MidiFrame, MidiTransport, PortInventory, demo::DemoRigAdapter, midir::MidirAdapter,
@@ -46,6 +47,7 @@ pub struct BridgeConfig {
     pub web_dir: PathBuf,
     pub transport: Arc<dyn MidiTransport>,
     pub midi_ports: Option<(String, String)>,
+    pub reaper_url: Option<String>,
     pub access_gate: AccessGate,
 }
 
@@ -151,6 +153,8 @@ pub struct BridgeState {
     started: Instant,
     next_client: AtomicU64,
     access_gate: Mutex<AccessGate>,
+    reaper: Mutex<Option<(ReaperClient, ReaperSnapshot)>>,
+    reaper_poll: tokio::sync::Notify,
 }
 
 struct ActiveMixer {
@@ -182,6 +186,7 @@ struct MidiStatus {
     output: Option<String>,
     ports: PortInventory,
     diagnostics: HostDiagnostics,
+    reaper_url: Option<String>,
 }
 #[derive(serde::Deserialize)]
 struct ConnectPorts {
@@ -248,6 +253,60 @@ impl BridgeState {
             started: Instant::now(),
             next_client: AtomicU64::new(0),
             access_gate: Mutex::new(AccessGate::disabled()),
+            reaper: Mutex::new(None),
+            reaper_poll: tokio::sync::Notify::new(),
+        });
+        let weak = Arc::downgrade(&state);
+        tokio::spawn(async move {
+            loop {
+                let Some(state) = weak.upgrade() else { break };
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => {},
+                    _ = state.reaper_poll.notified() => {},
+                }
+                let client = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
+                    state
+                        .reaper
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|(client, _)| client.clone())
+                } else {
+                    None
+                };
+                if let Some(client) = client {
+                    let result = client.poll_snapshot().await;
+                    let _guard = state.switch_lock.lock().await;
+                    let selection = state.selection.lock().unwrap();
+                    if selection.mode != BridgeMode::Reaper {
+                        continue;
+                    }
+                    let mut reaper = state.reaper.lock().unwrap();
+                    if let Some((current, snapshot)) = reaper.as_mut() {
+                        if !current.same_session(&client) {
+                            continue;
+                        }
+                        let next = match result {
+                            Ok(snapshot) => snapshot,
+                            Err(_) => {
+                                let mut snapshot = snapshot.clone();
+                                snapshot.connected = false;
+                                snapshot
+                            }
+                        };
+                        if *snapshot != next {
+                            *snapshot = next.clone();
+                            let event = Arc::new(event_json(ServerEvent::ReaperSnapshot {
+                                snapshot: next,
+                            }));
+                            state.updates.send_replace(Updates {
+                                snapshot: event,
+                                meters: None,
+                            });
+                        }
+                    }
+                }
+            }
         });
         let weak_state = Arc::downgrade(&state);
         let mut generations = state.generations.subscribe();
@@ -313,7 +372,10 @@ impl BridgeState {
             input,
             output,
         };
-        self.publish_snapshot(&mixer);
+        if mode != BridgeMode::Reaper {
+            *self.reaper.lock().unwrap() = None;
+            self.publish_snapshot(&mixer);
+        }
         drop(mixer);
         let weak = Arc::downgrade(self);
         let mut generations = self.generations.subscribe();
@@ -334,13 +396,21 @@ impl BridgeState {
         let selection = self.selection.lock().unwrap();
         let ports = self.live.list_ports();
         let diagnostics = probe_diagnostics(&ports, default_reaper_plugins_dir().as_deref());
+        let reaper = self.reaper.lock().unwrap();
         MidiStatus {
             mode: selection.mode,
-            connected: selection.connected,
+            connected: if selection.mode == BridgeMode::Reaper {
+                reaper
+                    .as_ref()
+                    .is_some_and(|(_, snapshot)| snapshot.connected)
+            } else {
+                selection.connected
+            },
             input: selection.input.clone(),
             output: selection.output.clone(),
             ports,
             diagnostics,
+            reaper_url: reaper.as_ref().map(|(client, _)| client.url().to_owned()),
         }
     }
 
@@ -386,6 +456,12 @@ impl BridgeState {
                 resync: true,
             };
         };
+        if self.selection.lock().unwrap().mode == BridgeMode::Reaper {
+            return CommandOutcome::Error {
+                message: "MCU commands are unavailable in REAPER mode".into(),
+                resync: false,
+            };
+        }
         let mut mixer = self.mixer.lock().unwrap();
         let now_ms = self.now_ms();
         let changes_target = match command {
@@ -533,6 +609,9 @@ impl BridgeState {
     }
 
     fn tick(&self) {
+        if self.selection.lock().unwrap().mode == BridgeMode::Reaper {
+            return;
+        }
         let mut mixer = self.mixer.lock().unwrap();
         let now_ms = self.now_ms();
         let before = mixer.engine.meters();
@@ -568,7 +647,12 @@ impl BridgeState {
     fn sync_snapshot(&self, updates: &mut watch::Receiver<Updates>) -> (Updates, String) {
         let mixer = self.mixer.lock().unwrap();
         let latest = updates.borrow_and_update().clone();
-        (latest, snapshot_json(mixer.engine.snapshot()))
+        let snapshot = if self.selection.lock().unwrap().mode == BridgeMode::Reaper {
+            latest.snapshot.as_str().to_owned()
+        } else {
+            snapshot_json(mixer.engine.snapshot())
+        };
+        (latest, snapshot)
     }
 
     fn release_select(&self, mixer: &mut ActiveMixer, now_ms: u64) {
@@ -651,6 +735,18 @@ pub fn build_router(state: Arc<BridgeState>) -> Router {
         .route("/api/midi/connect", post(midi_connect))
         .route("/api/midi/disconnect", post(midi_disconnect))
         .route("/api/midi/demo", post(midi_demo))
+        .route("/api/reaper/status", get(reaper_status))
+        .route("/api/reaper/connect", post(reaper_connect))
+        .route("/api/reaper/disconnect", post(reaper_disconnect))
+        .route("/api/reaper/tracks/{track}/sends", get(reaper_sends))
+        .route(
+            "/api/reaper/tracks/{track}/sends/{send}",
+            post(reaper_set_send),
+        )
+        .route(
+            "/api/reaper/{*rest}",
+            any(|| async { StatusCode::NOT_FOUND }),
+        )
         .route("/api/midi/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
     let router = Router::new()
@@ -761,6 +857,142 @@ async fn auth_login(State(state): State<Arc<BridgeState>>, Json(login): Json<Log
         .into_response()
 }
 
+#[derive(serde::Deserialize)]
+struct ReaperConnect {
+    url: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SetSend {
+    volume_norm: Option<f32>,
+    pan: Option<f32>,
+    mute: Option<bool>,
+    touch_end: Option<bool>,
+}
+
+fn native_status(state: &BridgeState) -> serde_json::Value {
+    let reaper = state.reaper.lock().unwrap();
+    match reaper.as_ref() {
+        Some((_, snapshot)) => {
+            serde_json::json!({ "connected": snapshot.connected, "url": snapshot.url, "fx_bridge_ready": snapshot.fx_bridge_ready, "track_count": snapshot.tracks.len() })
+        }
+        None => {
+            serde_json::json!({ "connected": false, "url": null, "fx_bridge_ready": false, "track_count": 0 })
+        }
+    }
+}
+
+async fn connect_reaper(state: &Arc<BridgeState>, url: &str) -> Result<(), String> {
+    let client = ReaperClient::new(url)?;
+    let snapshot = client.poll_snapshot().await?;
+    let _guard = state.switch_lock.lock().await;
+    state.release_all_touches();
+    let live = state.live.clone();
+    let incoming = live.subscribe();
+    live.disconnect();
+    state.activate(BridgeMode::Reaper, live, incoming, None, None, true);
+    *state.reaper.lock().unwrap() = Some((client, snapshot.clone()));
+    state.updates.send_replace(Updates {
+        snapshot: Arc::new(event_json(ServerEvent::ReaperSnapshot { snapshot })),
+        meters: None,
+    });
+    state.reaper_poll.notify_one();
+    Ok(())
+}
+
+async fn reaper_status(State(state): State<Arc<BridgeState>>) -> Json<serde_json::Value> {
+    Json(native_status(&state))
+}
+
+async fn reaper_connect(
+    State(state): State<Arc<BridgeState>>,
+    Json(request): Json<ReaperConnect>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    connect_reaper(&state, &request.url)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(native_status(&state)))
+}
+
+async fn reaper_disconnect(State(state): State<Arc<BridgeState>>) -> Json<serde_json::Value> {
+    let _guard = state.switch_lock.lock().await;
+    if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
+        let live = state.live.clone();
+        let incoming = live.subscribe();
+        state.activate(BridgeMode::Live, live, incoming, None, None, false);
+    }
+    *state.reaper.lock().unwrap() = None;
+    Json(native_status(&state))
+}
+
+fn active_reaper(
+    state: &BridgeState,
+    track: u32,
+) -> Result<(ReaperClient, ReaperSnapshot, u32), (StatusCode, String)> {
+    if state.selection.lock().unwrap().mode != BridgeMode::Reaper {
+        return Err((StatusCode::CONFLICT, "REAPER is not active".into()));
+    }
+    let reaper = state.reaper.lock().unwrap();
+    let (client, snapshot) = reaper
+        .as_ref()
+        .ok_or((StatusCode::CONFLICT, "REAPER is not active".into()))?;
+    let count = snapshot
+        .tracks
+        .iter()
+        .find(|t| t.index == track)
+        .ok_or((StatusCode::NOT_FOUND, "Track not found".into()))?
+        .send_count;
+    Ok((client.clone(), snapshot.clone(), count))
+}
+
+async fn reaper_sends(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+) -> Result<Json<Vec<crate::protocol::ReaperSendSnapshot>>, (StatusCode, String)> {
+    let (client, snapshot, count) = active_reaper(&state, track)?;
+    client
+        .get_sends(track, count, &snapshot.tracks)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
+async fn reaper_set_send(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, send)): Path<(u32, u32)>,
+    Json(request): Json<SetSend>,
+) -> Result<Json<Vec<crate::protocol::ReaperSendSnapshot>>, (StatusCode, String)> {
+    let (client, snapshot, count) = active_reaper(&state, track)?;
+    if send >= count {
+        return Err((StatusCode::NOT_FOUND, "Send not found".into()));
+    }
+    if request
+        .volume_norm
+        .is_some_and(|n| !n.is_finite() || !(0.0..=1.0).contains(&n))
+        || request
+            .pan
+            .is_some_and(|n| !n.is_finite() || !(-1.0..=1.0).contains(&n))
+    {
+        return Err((StatusCode::BAD_REQUEST, "Send value out of range".into()));
+    }
+    client
+        .set_send(
+            track,
+            send,
+            request.volume_norm,
+            request.pan,
+            request.mute,
+            request.touch_end.unwrap_or(false),
+        )
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    client
+        .get_sends(track, count, &snapshot.tracks)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
 async fn midi_status(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
     Json(state.status())
 }
@@ -863,6 +1095,11 @@ pub async fn serve(config: BridgeConfig) -> io::Result<()> {
     );
     let state = BridgeState::new(config.mode, config.transport, config.web_dir)
         .with_access_gate(config.access_gate);
+    if let Some(url) = config.reaper_url {
+        connect_reaper(&state, &url)
+            .await
+            .map_err(io::Error::other)?;
+    }
     if let Some((input, output)) = config.midi_ports {
         state
             .live
@@ -887,7 +1124,10 @@ async fn upgrade(State(state): State<Arc<BridgeState>>, ws: WebSocketUpgrade) ->
 async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
     let client = state.next_client.fetch_add(1, Ordering::Relaxed);
     let mut updates = state.updates.subscribe();
-    let (mut seen, initial) = state.sync_snapshot(&mut updates);
+    let (mut seen, initial) = {
+        let _guard = state.switch_lock.lock().await;
+        state.sync_snapshot(&mut updates)
+    };
     if socket.send(Message::Text(initial.into())).await.is_err() {
         return;
     }
@@ -896,6 +1136,18 @@ async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
             next = socket.recv() => {
                 let outcome = match next {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
+                        Ok(Wire::V1(RigCommand::Reaper { action })) => {
+                            let _guard = state.switch_lock.lock().await;
+                            let reaper = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
+                                state.reaper.lock().unwrap().as_ref().map(|(client, _)| client.clone())
+                            } else { None };
+                            if let Some(reaper) = reaper {
+                                match reaper.send_command(&encode_reaper_command(&action)).await {
+                                    Ok(()) => { state.reaper_poll.notify_one(); CommandOutcome::Ok }
+                                    Err(message) => CommandOutcome::Error { message, resync: false },
+                                }
+                            } else { CommandOutcome::Error { message: "REAPER is not active".into(), resync: false } }
+                        }
                         Ok(Wire::V1(command)) => state.command(client, command),
                         Err(_) => CommandOutcome::Error {
                             message: "Expected a v1 Rig Command".into(),

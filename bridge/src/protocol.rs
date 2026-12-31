@@ -16,6 +16,7 @@ pub enum Wire<T> {
 pub enum BridgeMode {
     Demo,
     Live,
+    Reaper,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,9 +65,12 @@ pub enum ModifiedAction {
     VpotPress { strip: u8 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RigCommand {
+    Reaper {
+        action: ReaperAction,
+    },
     FaderTouch {
         fader: u8,
         touched: bool,
@@ -98,9 +102,12 @@ pub enum RigCommand {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
+    ReaperSnapshot {
+        snapshot: ReaperSnapshot,
+    },
     Snapshot {
         snapshot: Box<MixerSnapshot>,
     },
@@ -110,6 +117,123 @@ pub enum ServerEvent {
     Error {
         message: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ReaperAction {
+    SetVolume {
+        track: u32,
+        volume_norm: f32,
+        touch_end: bool,
+    },
+    SetPan {
+        track: u32,
+        pan: f32,
+        touch_end: bool,
+    },
+    ToggleMute {
+        track: u32,
+    },
+    ToggleSolo {
+        track: u32,
+    },
+    ToggleRecArm {
+        track: u32,
+    },
+    SelectTrack {
+        track: u32,
+    },
+    Transport {
+        command: ReaperTransportCommand,
+    },
+    JumpMarker {
+        id: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaperTransportCommand {
+    Play,
+    Stop,
+    Record,
+    Repeat,
+    Rewind,
+    FastForward,
+    PrevMarker,
+    NextMarker,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperTrackSnapshot {
+    pub index: u32,
+    pub name: String,
+    pub color: Option<String>,
+    pub folder_depth: u8,
+    pub is_folder: bool,
+    pub parent_index: Option<u32>,
+    pub volume_norm: f32,
+    pub db_tenths: Option<i16>,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub rec_arm: bool,
+    pub selected: bool,
+    pub has_fx: bool,
+    pub send_count: u32,
+    pub meter_peak: u8,
+    pub meter_clip: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperMasterSnapshot {
+    pub volume_norm: f32,
+    pub db_tenths: Option<i16>,
+    pub pan: f32,
+    pub mute: bool,
+    pub meter_peak: u8,
+    pub meter_clip: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperTransportSnapshot {
+    pub playing: bool,
+    pub paused: bool,
+    pub recording: bool,
+    pub repeat: bool,
+    pub position_str: String,
+    pub beats_str: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperMarkerSnapshot {
+    pub id: u32,
+    pub name: String,
+    pub position: f64,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperSnapshot {
+    pub connected: bool,
+    pub url: String,
+    pub fx_bridge_ready: bool,
+    pub master: ReaperMasterSnapshot,
+    pub tracks: Vec<ReaperTrackSnapshot>,
+    pub transport: ReaperTransportSnapshot,
+    pub markers: Vec<ReaperMarkerSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReaperSendSnapshot {
+    pub index: u32,
+    pub target_track: i32,
+    pub target_name: String,
+    pub volume_norm: f32,
+    pub db_tenths: Option<i16>,
+    pub pan: f32,
+    pub mute: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
