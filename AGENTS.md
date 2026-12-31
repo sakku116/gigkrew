@@ -1,8 +1,8 @@
 # GigKrew
 
-Universal mobile DAW remote & live mixing companion for crewless touring bands.
+Universal mobile DAW remote and live mixing companion for crewless touring bands.
 
-## Architecture & Domain Docs
+## Architecture and domain docs
 
 - Read `ARCHITECTURE.md` for module boundaries, seams, adapters, and invariants.
 - Read `GLOSSARY.md` for canonical domain terminology before naming modules, types, or UI labels.
@@ -11,7 +11,7 @@ Universal mobile DAW remote & live mixing companion for crewless touring bands.
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues for `sakku116/gigkrew` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues for `sakku116/gigkrew` via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
