@@ -42,7 +42,7 @@ describe('MIDI setup', () => {
     expect(text(tree)).toContain('No MIDI');
     expect(text(tree)).toContain('Virtual MIDI Loopback Pair not detected');
     expect(text(tree)).toContain('gigkrew setup --reaper');
-    expect(text(tree)).toContain('Main display = 7 characters');
+    expect(text(tree)).toContain('Display track names in 1st display = On');
     const selects = nodes(tree).filter(node => node.type === 'select');
     expect(selects.map(node => (node.props as { id?: string }).id)).toEqual(['midi-input', 'midi-output', 'daw-guide']);
     const guide = selects.find(node => node.props.value === 'REAPER');
@@ -50,7 +50,7 @@ describe('MIDI setup', () => {
     (guide!.props.onChange as (event: unknown) => void)({ currentTarget: { value: 'Ableton' } });
     tree = render();
     expect(text(tree)).toContain('Mackie Control surface in MIDI settings');
-    expect(text(tree)).not.toContain('Main display = 7 characters');
+    expect(text(tree)).not.toContain('Display track names in 1st display = On');
   });
 
   it('shows Demo Rig and Live Rig mode labels in SetupModal', () => {
