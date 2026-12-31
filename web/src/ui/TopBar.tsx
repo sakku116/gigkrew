@@ -49,7 +49,13 @@ export function TopBar({
   toggleLock,
 }: Props) {
   const mode = state.snapshot?.mode === 'demo' ? 'Demo Rig' : state.snapshot?.mode === 'live' ? 'Live Rig' : 'Bridge';
-  const status = state.status === 'connected' && !state.snapshot ? 'Syncing' : state.status;
+  const status = state.status === 'connected' && !state.snapshot ? 'syncing' : state.status;
+  const statusLabel = status === 'reconnecting' ? 'Reconnecting\u2026'
+    : status === 'syncing' ? 'Syncing\u2026'
+      : status === 'connecting' ? 'Connecting\u2026'
+        : status === 'auth_required' ? 'Access Gate'
+          : status.charAt(0).toUpperCase() + status.slice(1);
+  const midiState = midiLabel === 'LIVE' ? 'live' : midiLabel === 'DEMO' ? 'demo' : 'none';
   const assignment = state.snapshot?.assignment.trim() ? state.snapshot.assignment : '--';
   const timecode = state.snapshot?.timecode.trim() ? state.snapshot.timecode : '---.--.--.---';
 
@@ -88,9 +94,9 @@ export function TopBar({
   return (
     <header>
       <div class="top-bar">
-        <div class="brand"><span aria-hidden="true">GK</span><h1>GigKrew</h1></div>
+        <div class="brand" translate={false}><span aria-hidden="true">GK</span><h1>GigKrew</h1></div>
         <div class="transport-bar">
-          <div class="transport-readout" aria-label="Timecode and Assignment">
+          <div class="transport-readout" aria-label="Timecode and Assignment" translate={false}>
             <span class="assignment-display" aria-label="Assignment">{assignment}</span>
             <span class="timecode-display" aria-label="Timecode">{timecode}</span>
           </div>
@@ -118,11 +124,13 @@ export function TopBar({
           </div>
         )}
         <div class="connection">
-          <button type="button" aria-pressed={locked} class="guard-toggle" onClick={toggleLock}>{locked ? 'Guard locked' : 'Lock'}</button>
-          <button type="button" onClick={openSetup} aria-label={`MIDI setup: ${midiLabel}`}>{midiLabel}</button>
+          <button type="button" aria-pressed={locked} aria-label={locked ? 'Unlock Guard Mode' : 'Lock Guard Mode'} class="guard-toggle" onClick={toggleLock}>
+            {locked ? 'Guard Locked' : 'Lock'}
+          </button>
+          <button type="button" class="midi-trigger" data-midi={midiState} onClick={openSetup} aria-label={`MIDI setup: ${midiLabel}`}>{midiLabel}</button>
           <div class="connection-badge" data-status={status} role="status">
             <span class="status-dot" aria-hidden="true" />
-            <div><b>{mode}</b><small>{status === 'reconnecting' ? 'Reconnecting...' : status === 'auth_required' ? 'Access Gate' : status.charAt(0).toUpperCase() + status.slice(1)}</small></div>
+            <div><b>{mode}</b><small>{statusLabel}</small></div>
           </div>
           {state.status === 'disconnected' && <button type="button" onClick={reconnect}>Reconnect</button>}
         </div>

@@ -87,7 +87,7 @@ export function DetailOverlay({ mode, snapshot, disabled, send }: Props) {
           const label = `${name || (plugin ? 'Parameter' : 'Send')}, Strip ${index + 1}`;
           return (
             <section class="detail-cell" key={index} aria-label={label}>
-              <div class="scribble"><span>{name || '\u2014'}</span><small>{value || '\u00a0'}</small></div>
+              <div class="scribble" translate={false}><span>{name || '---'}</span><small>{value || '\u00a0'}</small></div>
               <Vpot strip={index} label={`${label} V-Pot${value ? `, ${value}` : ''}`} ring={strip.vpot}
                 disabled={disabled || flipped} turnOnly={!plugin}
                 send={command => command.type === 'vpot_press' ? press(command) : send(command)} />

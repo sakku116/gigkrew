@@ -25,6 +25,7 @@ export function MarkerDrawer({ snapshot, disabled, send }: Props) {
           onClick={() => send({ type: 'button', button: { kind: 'marker_next' } })}
         >Next Song {'\u25b6'}</button>
       </div>
+      {!markerModeActive && <p class="marker-hint">Enable Markers in Transport to activate jump pads.</p>}
       <div class="marker-grid" role="group" aria-label="Marker Jump">
         {Array.from({ length: STRIP_COUNT }, (_, strip) => {
           const cell = snapshot?.strips[strip];

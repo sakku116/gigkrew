@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { FADER_MAX } from '../protocol';
 import type { FaderSnapshot, RigCommand } from '../protocol';
 
@@ -18,6 +18,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
   const gesture = useRef<{ id: number; offset: number } | null>(null);
   const travel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(false);
   const position = level?.position ?? 0;
   const db = !level ? '--' : level.db_tenths === null ? '\u2212\u221e'
     : `${level.db_tenths > 0 ? '+' : ''}${(level.db_tenths / 10).toFixed(1)}`;
@@ -27,6 +28,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
     if (!disabled || !gesture.current) return;
     const { id } = gesture.current;
     gesture.current = null;
+    setActive(false);
     send({ type: 'fader_touch', fader, touched: false });
     if (input.current?.hasPointerCapture(id)) input.current.releasePointerCapture(id);
   }, [disabled]);
@@ -47,6 +49,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
     element.focus({ preventScroll: true });
     element.setPointerCapture(event.pointerId);
     gesture.current = { id: event.pointerId, offset: Math.abs(offset) <= 16 ? offset : 0 };
+    setActive(true);
     send({ type: 'fader_touch', fader, touched: true });
     if (Math.abs(offset) > 16) onPointerMove(event);
   }
@@ -61,6 +64,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
   function finish(event: Pointer) {
     if (gesture.current?.id !== event.pointerId) return;
     gesture.current = null;
+    setActive(false);
     send({ type: 'fader_touch', fader, touched: false });
   }
 
@@ -74,7 +78,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
 
   return (
     <div class="fader">
-      <div class="fader-control">
+      <div class="fader-control" data-active={active}>
         <div class="fader-travel" ref={travel} aria-hidden="true" style={{ '--level': `${percent}%` }}>
           <div class="fader-slot" />
           <div class="fader-ticks" />
@@ -102,7 +106,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
           onLostPointerCapture={finish}
         />
       </div>
-      <div class="fader-readout" aria-hidden="true">
+      <div class="fader-readout" data-active={active} aria-hidden="true">
         {valueText ?? <>{db}<span> dB</span></>}
       </div>
     </div>

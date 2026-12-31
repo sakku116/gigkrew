@@ -65,25 +65,60 @@ export function SetupModal({ status, update, close, request, locked }: Props) {
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   const loop = feedbackLoop(input, output);
-  return <div class="setup-backdrop" onClick={close}>
-    <section ref={dialog} class="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title" onClick={e => e.stopPropagation()}>
-      <div class="setup-heading"><h2 id="setup-title">MIDI Setup</h2><button type="button" onClick={close} aria-label="Close MIDI setup">Close</button></div>
-      {status?.diagnostics && !status.diagnostics.loopback_ready && <p class="setup-warning">Virtual MIDI Loopback Pair not detected on host. Run <code>gigkrew setup</code> on the DAW laptop, or use Demo Rig.</p>}
-      {status?.diagnostics?.reaper_detected && !status.diagnostics.drivenbymoss_installed && <p class="setup-warning">REAPER detected without DrivenByMoss. Run <code>gigkrew setup --reaper</code> on the DAW laptop for full plugin and MCU support.</p>}
-      <p>Create a Loopback Pair: <b>DAW-to-GigKrew</b> for input and <b>GigKrew-to-DAW</b> for output.</p>
-      <label>MIDI Input<select value={input} onChange={e => setInput(e.currentTarget.value)}><option value="">Select input</option>{status?.ports.inputs.map(name => <option value={name}>{name}</option>)}</select></label>
-      <label>MIDI Output<select value={output} onChange={e => setOutput(e.currentTarget.value)}><option value="">Select output</option>{status?.ports.outputs.map(name => <option value={name}>{name}</option>)}</select></label>
-      {locked && <p>Unlock Guard Mode to change the Rig setup.</p>}
-      {loop && <p role="alert">Input and output must be different to prevent a MIDI feedback loop.</p>}
-      {error && <p role="alert">{error}</p>}
-      <div class="setup-actions">
-        <button type="button" disabled={busy} onClick={refresh}>Refresh</button>
-        <button type="button" disabled={busy || locked || !input || !output || loop} onClick={() => action('connect', { input, output })}>Connect</button>
-        <button type="button" disabled={busy || locked} onClick={() => action('disconnect')}>Disconnect</button>
-        <button type="button" disabled={busy || locked} onClick={() => action('demo')}>Switch to Demo Rig</button>
-      </div>
-      <label>DAW setup guide<select value={daw} onChange={e => setDaw(e.currentTarget.value as keyof typeof dawGuides)}>{Object.keys(dawGuides).map(name => <option value={name}>{name}</option>)}</select></label>
-      <p>{dawGuides[daw]}</p>
-    </section>
-  </div>;
+  const modePill = status?.mode === 'demo' ? 'Demo Rig' : status?.connected ? 'Live Rig' : 'No MIDI';
+  const modeState = status?.mode === 'demo' ? 'demo' : status?.connected ? 'live' : 'none';
+  return (
+    <div class="setup-backdrop" onClick={close}>
+      <section ref={dialog} class="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title" onClick={e => e.stopPropagation()}>
+        <div class="setup-heading">
+          <div class="setup-heading-title">
+            <h2 id="setup-title">MIDI Setup</h2>
+            <span class="setup-mode-pill" data-midi={modeState}>{modePill}</span>
+          </div>
+          <button type="button" class="setup-close" onClick={close} aria-label="Close MIDI setup">Close</button>
+        </div>
+        {status?.diagnostics && !status.diagnostics.loopback_ready && (
+          <p class="setup-warning">Virtual MIDI Loopback Pair not detected on host. Run <code>gigkrew setup</code> on the DAW laptop, or use Demo Rig.</p>
+        )}
+        {status?.diagnostics?.reaper_detected && !status.diagnostics.drivenbymoss_installed && (
+          <p class="setup-warning">REAPER detected without DrivenByMoss. Run <code>gigkrew setup --reaper</code> on the DAW laptop for full plugin and MCU support.</p>
+        )}
+        <p class="setup-copy">Create a Loopback Pair: <b>DAW-to-GigKrew</b> for input and <b>GigKrew-to-DAW</b> for output.</p>
+        <label htmlFor="midi-input">
+          MIDI Input
+          <select id="midi-input" name="midi_input" autoComplete="off" value={input} onChange={e => setInput(e.currentTarget.value)}>
+            <option value="">Select input</option>
+            {status?.ports.inputs.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label htmlFor="midi-output">
+          MIDI Output
+          <select id="midi-output" name="midi_output" autoComplete="off" value={output} onChange={e => setOutput(e.currentTarget.value)}>
+            <option value="">Select output</option>
+            {status?.ports.outputs.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        {locked && <p class="setup-warning">Unlock Guard Mode to change the Rig setup.</p>}
+        {loop && <p class="setup-alert" role="alert">Input and output must be different to prevent a MIDI feedback loop.</p>}
+        {error && <p class="setup-alert" role="alert">{error}</p>}
+        <div class="setup-actions">
+          <button type="button" class="setup-primary" disabled={busy || locked || !input || !output || loop} onClick={() => action('connect', { input, output })}>
+            {busy ? 'Working\u2026' : 'Connect'}
+          </button>
+          <button type="button" disabled={busy} onClick={refresh}>Refresh</button>
+          <button type="button" disabled={busy || locked} onClick={() => action('disconnect')}>Disconnect</button>
+          <button type="button" disabled={busy || locked} onClick={() => action('demo')}>Switch to Demo Rig</button>
+        </div>
+        <div class="setup-guide">
+          <label htmlFor="daw-guide">
+            DAW Setup Guide
+            <select id="daw-guide" name="daw_guide" autoComplete="off" value={daw} onChange={e => setDaw(e.currentTarget.value as keyof typeof dawGuides)}>
+              {Object.keys(dawGuides).map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <p class="setup-guide-copy">{dawGuides[daw]}</p>
+        </div>
+      </section>
+    </div>
+  );
 }

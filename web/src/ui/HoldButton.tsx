@@ -34,7 +34,7 @@ export function HoldButton({ label, accessibleLabel = label, className, disabled
       if (holdConfirmed(performance.now() - started)) action();
     }, HOLD_MS);
   }
-  return <button type="button" class={className} data-led={led} data-holding={holding}
+  return <button type="button" class={className} data-led={led} data-guard={hold ? 'hold' : undefined} data-holding={holding}
     aria-label={hold ? `${accessibleLabel}, hold to confirm` : accessibleLabel} aria-pressed={pressed} disabled={disabled}
     onPointerDown={start} onPointerUp={cancel} onPointerCancel={cancel} onLostPointerCapture={cancel}
     onPointerMove={event => {

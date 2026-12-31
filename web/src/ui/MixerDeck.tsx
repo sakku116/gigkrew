@@ -68,8 +68,8 @@ export function ChannelStrip({ strip, index, disabled, locked, send, flipped }: 
   };
   return (
     <section class="strip" aria-label={name} data-selected={strip?.select === 'on'}>
-      <div class="scribble">
-        <span>{strip?.scribble_top || '\u2014'}</span>
+      <div class="scribble" translate={false}>
+        <span>{strip?.scribble_top || '---'}</span>
         <small>{strip?.scribble_bottom || '\u00a0'}</small>
       </div>
       <div class="strip-controls">
@@ -133,10 +133,19 @@ export function MasterStrip({ level, disabled, locked, send }: Controls & { leve
   useEffect(() => { setPermitted(false); }, [locked, disabled]);
   return (
     <section class="strip master" aria-label="Master">
-      <div class="scribble"><span>Master</span><small>OUTPUT</small></div>
+      <div class="scribble" translate={false}><span>Master</span><small>OUTPUT</small></div>
       <div class="master-scale"><span>OUTPUT</span>MASTER BUS
-        {locked && <HoldButton label={permitted ? 'Master unlocked' : 'Hold to unlock Master'} disabled={disabled}
-          hold action={() => setPermitted(true)} />}
+        {locked && (
+          <HoldButton
+            className="master-unlock"
+            label={permitted ? 'Open' : 'Hold Unlock'}
+            accessibleLabel={permitted ? 'Master Fader unlocked' : 'Hold to unlock Master Fader'}
+            pressed={permitted}
+            disabled={disabled}
+            hold
+            action={() => setPermitted(true)}
+          />
+        )}
       </div>
       <Fader fader={MASTER_FADER} label="Master Fader" level={level} disabled={disabled || (locked && !permitted)} send={command => {
         send(command);
@@ -168,17 +177,21 @@ export function MixerDeck({ snapshot, disabled, locked, send }: Controls & { sna
       if (next !== null) setHalf(next);
     }} onPointerCancel={() => { swipe.current = null; }}>
       <div class="deck-legend">
-        <span><span class="legend-mark" aria-hidden="true" /> Mixer Deck</span>
-        <div class="strip-page" aria-label="Visible strips">
-          <button type="button" aria-pressed={half === 0} onClick={() => setHalf(0)}>01&ndash;04</button>
-          <button type="button" aria-pressed={half === 1} onClick={() => setHalf(1)}>05&ndash;08</button>
+        <span class="legend-title">
+          <span class="legend-mark" aria-hidden="true" />
+          Mixer Deck
+          {locked && <span class="legend-guard">Guard Mode</span>}
+        </span>
+        <div class="strip-page" role="group" aria-label="Visible strips">
+          <button type="button" aria-pressed={half === 0} onClick={() => setHalf(0)}>01-04</button>
+          <button type="button" aria-pressed={half === 1} onClick={() => setHalf(1)}>05-08</button>
         </div>
         <span class="legend-count">8 STRIPS <b>+</b> MASTER</span>
       </div>
       {flipped && <div class="detail-status" data-flipped="true" role="status">
         FLIP ACTIVE: {snapshot.assign_mode.send !== 'off' ? 'Send levels' : snapshot.assign_mode.plugin !== 'off' ? 'Plug-In parameters' : 'V-Pot targets'} on Strip Faders. Master unchanged.
       </div>}
-      <div class="deck" data-half={half} data-flipped={flipped}>
+      <div class="deck" data-half={half} data-flipped={flipped} data-locked={locked}>
         {[0, 1].map(group => (
           <div class="strip-group" data-group={group} key={group}>
             {Array.from({ length: STRIP_COUNT / 2 }, (_, i) => {

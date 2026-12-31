@@ -39,14 +39,28 @@ describe('MIDI setup', () => {
     const status: MidiStatus = { mode: 'live', connected: false, input: null, output: null, ports: { inputs: [], outputs: [] }, diagnostics: { os: 'windows', loopback_ready: false, reaper_detected: true, drivenbymoss_installed: false } };
     const render = () => { hooks.index = 0; return SetupModal({ status, update: () => {}, close: () => {}, request: fetch, locked: false }); };
     let tree = render();
+    expect(text(tree)).toContain('No MIDI');
     expect(text(tree)).toContain('Virtual MIDI Loopback Pair not detected');
     expect(text(tree)).toContain('gigkrew setup --reaper');
     expect(text(tree)).toContain('Main display = 7 characters');
-    const guide = nodes(tree).find(node => node.type === 'select' && node.props.value === 'REAPER');
+    const selects = nodes(tree).filter(node => node.type === 'select');
+    expect(selects.map(node => (node.props as { id?: string }).id)).toEqual(['midi-input', 'midi-output', 'daw-guide']);
+    const guide = selects.find(node => node.props.value === 'REAPER');
     expect(guide).toBeDefined();
     (guide!.props.onChange as (event: unknown) => void)({ currentTarget: { value: 'Ableton' } });
     tree = render();
     expect(text(tree)).toContain('Mackie Control surface in MIDI settings');
     expect(text(tree)).not.toContain('Main display = 7 characters');
+  });
+
+  it('shows Demo Rig and Live Rig mode labels in SetupModal', () => {
+    hooks.states = [];
+    const demoStatus: MidiStatus = { mode: 'demo', connected: true, input: null, output: null, ports: { inputs: [], outputs: [] } };
+    hooks.index = 0;
+    expect(text(SetupModal({ status: demoStatus, update: () => {}, close: () => {}, request: fetch, locked: false }))).toContain('Demo Rig');
+    hooks.states = [];
+    const liveStatus: MidiStatus = { mode: 'live', connected: true, input: 'DAW-to-GigKrew', output: 'GigKrew-to-DAW', ports: { inputs: ['DAW-to-GigKrew'], outputs: ['GigKrew-to-DAW'] } };
+    hooks.index = 0;
+    expect(text(SetupModal({ status: liveStatus, update: () => {}, close: () => {}, request: fetch, locked: false }))).toContain('Live Rig');
   });
 });

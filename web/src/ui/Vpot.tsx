@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { RigCommand, VpotSnapshot } from '../protocol';
 
 interface Props {
@@ -30,12 +30,16 @@ export function ringLedOn(ring: VpotSnapshot | undefined, led: number): boolean 
 
 export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
   const gesture = useRef<{ id: number; anchor: number; turned: boolean } | null>(null);
+  const [active, setActive] = useState(false);
   const press = () => { if (!turnOnly) send({ type: 'vpot_press', strip }); };
   const turn = (delta: number) => send({ type: 'vpot_turn', strip, delta });
   const axis = (event: Pointer) => event.clientX - event.clientY;
 
   useEffect(() => {
-    if (disabled) gesture.current = null;
+    if (disabled) {
+      gesture.current = null;
+      setActive(false);
+    }
   }, [disabled]);
 
   function rotate(event: Pointer) {
@@ -52,6 +56,7 @@ export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
     <button
       type="button"
       class="vpot"
+      data-active={active}
       disabled={disabled}
       aria-label={label}
       aria-description={turnOnly ? 'Use the arrow keys to turn.' : 'Use the arrow keys to turn. Press Space or Enter to push.'}
@@ -60,6 +65,7 @@ export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
         if (event.button !== 0 || gesture.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         gesture.current = { id: event.pointerId, anchor: axis(event), turned: false };
+        setActive(true);
       }}
       onPointerMove={rotate}
       onPointerUp={event => {
@@ -67,9 +73,13 @@ export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
         rotate(event);
         if (!disabled && !gesture.current.turned) press();
         gesture.current = null;
+        setActive(false);
       }}
       onLostPointerCapture={event => {
-        if (gesture.current?.id === event.pointerId) gesture.current = null;
+        if (gesture.current?.id === event.pointerId) {
+          gesture.current = null;
+          setActive(false);
+        }
       }}
       onClick={event => { if (event.detail === 0) press(); }}
       onKeyDown={event => {
@@ -83,11 +93,13 @@ export function Vpot({ strip, label, ring, disabled, turnOnly, send }: Props) {
       }}
     >
       <svg viewBox="0 0 64 56" aria-hidden="true">
-        <circle class="vpot-knob" cx="32" cy="32" r="15" />
+        <circle class="vpot-bezel" cx="32" cy="32" r="18" />
+        <circle class="vpot-knob" cx="32" cy="32" r="14.5" />
+        <circle class="vpot-cap" cx="32" cy="32" r="10" />
         {LEDS.map(({ cx, cy }, i) => (
-          <circle key={i} class="vpot-led" data-lit={ringLedOn(ring, i + 1)} cx={cx} cy={cy} r="2.5" />
+          <circle key={i} class="vpot-led" data-lit={ringLedOn(ring, i + 1)} cx={cx} cy={cy} r="2.4" />
         ))}
-        <circle class="vpot-led" data-lit={ring?.center_led ?? false} cx="32" cy="52" r="2.5" />
+        <circle class="vpot-led vpot-led-center" data-lit={ring?.center_led ?? false} cx="32" cy="52" r="2.5" />
       </svg>
     </button>
   );
