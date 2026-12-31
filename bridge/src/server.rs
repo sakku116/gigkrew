@@ -34,6 +34,7 @@ use crate::{
         BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, RigCommand, STRIP_COUNT,
         ServerEvent, Wire,
     },
+    setup::{HostDiagnostics, default_reaper_plugins_dir, probe_diagnostics},
     transport::{
         MidiFrame, MidiTransport, PortInventory, demo::DemoRigAdapter, midir::MidirAdapter,
     },
@@ -180,6 +181,7 @@ struct MidiStatus {
     input: Option<String>,
     output: Option<String>,
     ports: PortInventory,
+    diagnostics: HostDiagnostics,
 }
 #[derive(serde::Deserialize)]
 struct ConnectPorts {
@@ -330,12 +332,15 @@ impl BridgeState {
 
     fn status(&self) -> MidiStatus {
         let selection = self.selection.lock().unwrap();
+        let ports = self.live.list_ports();
+        let diagnostics = probe_diagnostics(&ports, default_reaper_plugins_dir().as_deref());
         MidiStatus {
             mode: selection.mode,
             connected: selection.connected,
             input: selection.input.clone(),
             output: selection.output.clone(),
-            ports: self.live.list_ports(),
+            ports,
+            diagnostics,
         }
     }
 
@@ -824,6 +829,16 @@ async fn midi_demo(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
 }
 
 pub async fn serve(config: BridgeConfig) -> io::Result<()> {
+    if config.mode == BridgeMode::Live
+        && !probe_diagnostics(
+            &config.transport.list_ports(),
+            default_reaper_plugins_dir().as_deref(),
+        )
+        .loopback_ready
+    {
+        eprintln!("Virtual MIDI Loopback Pair not detected. Run `gigkrew setup` on this laptop.");
+        eprintln!("To try GigKrew without a DAW, run `gigkrew --demo`.");
+    }
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.port)).await?;
     let port = listener.local_addr()?.port();
     let ip = std::net::UdpSocket::bind("0.0.0.0:0")

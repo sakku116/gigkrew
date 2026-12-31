@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use gigkrew_bridge::{
     protocol::BridgeMode,
     server::{AccessGate, BridgeConfig, serve},
+    setup::{self, DawKind},
     transport::{MidiTransport, demo::DemoRigAdapter, midir::MidirAdapter},
     updater::{self, UpdateOptions},
 };
@@ -34,6 +35,17 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Diagnose and optionally install DAW dependencies locally.
+    Setup {
+        #[arg(long)]
+        check: bool,
+        #[arg(long)]
+        reaper: bool,
+        #[arg(long = "daw", value_enum)]
+        daws: Vec<DawKind>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Check for or install a verified release.
     #[command(disable_version_flag = true)]
     Update {
@@ -49,6 +61,21 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if let Some(Command::Setup {
+        check,
+        reaper,
+        daws,
+        yes,
+    }) = args.command
+    {
+        tokio::task::spawn_blocking(move || {
+            let ports = MidirAdapter::default().list_ports();
+            setup::run_setup(check, reaper, daws, yes, &ports)
+        })
+        .await?
+        .map_err(io::Error::other)?;
+        return Ok(());
+    }
     if let Some(Command::Update {
         check,
         version,

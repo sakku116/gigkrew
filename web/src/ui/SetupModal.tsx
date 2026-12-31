@@ -6,9 +6,18 @@ export interface MidiStatus {
   input: string | null;
   output: string | null;
   ports: { inputs: string[]; outputs: string[] };
+  diagnostics?: { os: string; loopback_ready: boolean; reaper_detected: boolean; drivenbymoss_installed: boolean };
 }
 
 export const feedbackLoop = (input: string, output: string) => input !== '' && input === output;
+
+const dawGuides = {
+  REAPER: 'Add DrivenByMoss MCU. Set Main display = 7 characters and VU meters = Mackie. Choose the Loopback Pair ports opposite to GigKrew.',
+  Ableton: 'Add a Mackie Control surface in MIDI settings. Choose the Loopback Pair ports opposite to GigKrew.',
+  Cubase: 'Add a Mackie Control device in Studio Setup. Choose the Loopback Pair ports opposite to GigKrew.',
+  'Studio One': 'Add a Mackie Control device under External Devices. Choose the Loopback Pair ports opposite to GigKrew.',
+  Logic: 'Add a Mackie Control surface in Control Surfaces Setup. Choose the Loopback Pair ports opposite to GigKrew.',
+};
 
 type Request = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -25,6 +34,7 @@ export function SetupModal({ status, update, close, request, locked }: Props) {
   const [output, setOutput] = useState(status?.output ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [daw, setDaw] = useState<keyof typeof dawGuides>('REAPER');
   const dialog = useRef<HTMLElement>(null);
   async function refresh() {
     try { update(await getMidiStatus(request)); setError(''); } catch (e) { setError(String(e)); }
@@ -58,6 +68,8 @@ export function SetupModal({ status, update, close, request, locked }: Props) {
   return <div class="setup-backdrop" onClick={close}>
     <section ref={dialog} class="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title" onClick={e => e.stopPropagation()}>
       <div class="setup-heading"><h2 id="setup-title">MIDI Setup</h2><button type="button" onClick={close} aria-label="Close MIDI setup">Close</button></div>
+      {status?.diagnostics && !status.diagnostics.loopback_ready && <p class="setup-warning">Virtual MIDI Loopback Pair not detected on host. Run <code>gigkrew setup</code> on the DAW laptop, or use Demo Rig.</p>}
+      {status?.diagnostics?.reaper_detected && !status.diagnostics.drivenbymoss_installed && <p class="setup-warning">REAPER detected without DrivenByMoss. Run <code>gigkrew setup --reaper</code> on the DAW laptop for full plugin and MCU support.</p>}
       <p>Create a Loopback Pair: <b>DAW-to-GigKrew</b> for input and <b>GigKrew-to-DAW</b> for output.</p>
       <label>MIDI Input<select value={input} onChange={e => setInput(e.currentTarget.value)}><option value="">Select input</option>{status?.ports.inputs.map(name => <option value={name}>{name}</option>)}</select></label>
       <label>MIDI Output<select value={output} onChange={e => setOutput(e.currentTarget.value)}><option value="">Select output</option>{status?.ports.outputs.map(name => <option value={name}>{name}</option>)}</select></label>
@@ -70,7 +82,8 @@ export function SetupModal({ status, update, close, request, locked }: Props) {
         <button type="button" disabled={busy || locked} onClick={() => action('disconnect')}>Disconnect</button>
         <button type="button" disabled={busy || locked} onClick={() => action('demo')}>Switch to Demo Rig</button>
       </div>
-      <p>In REAPER DrivenByMoss, set Main display = 7 characters and VU meters = Mackie. Choose the matching Loopback Pair ports.</p>
+      <label>DAW setup guide<select value={daw} onChange={e => setDaw(e.currentTarget.value as keyof typeof dawGuides)}>{Object.keys(dawGuides).map(name => <option value={name}>{name}</option>)}</select></label>
+      <p>{dawGuides[daw]}</p>
     </section>
   </div>;
 }
