@@ -672,6 +672,7 @@ h1 {
   box-shadow: 0 2px 6px #06090b88;
   cursor: grab;
   touch-action: none;
+  pointer-events: auto;
 }
 .fader-cap::before {
   content: '';
@@ -2187,6 +2188,7 @@ h1 {
   box-shadow: 0 2px 5px #06090b88;
   cursor: grab;
   touch-action: none;
+  pointer-events: auto;
 }
 .reaper-hfader-cap::before {
   content: '';
