@@ -25,12 +25,15 @@ function Meter({ meter, label }: { meter?: MeterSnapshot; label: string }) {
   );
 }
 
-export function ChannelStrip({ strip, index, disabled, send }: Controls & { strip?: StripSnapshot; index: number }) {
+export function ChannelStrip({ strip, index, disabled, send, flipped }: Controls & { strip?: StripSnapshot; index: number; flipped: boolean }) {
   const name = strip?.scribble_top.trim() || `Strip ${index + 1}`;
   const held = useRef<number | 'keyboard' | null>(null);
   useEffect(() => {
     if (disabled) held.current = null;
   }, [disabled]);
+  useEffect(() => () => {
+    if (held.current !== null) send({ type: 'select_press', strip: index, pressed: false });
+  }, [index, send]);
 
   function select(gesture: number | 'keyboard', pressed: boolean) {
     if (pressed ? held.current !== null : held.current !== gesture) return;
@@ -84,10 +87,11 @@ export function ChannelStrip({ strip, index, disabled, send }: Controls & { stri
             >{labels[kind]}</button>
           ))}
         </div>
-        <Vpot strip={index} label={`${name} V-Pot`} ring={strip?.vpot} disabled={disabled} send={send} />
+        <Vpot strip={index} label={`${name} V-Pot`} ring={strip?.vpot} disabled={disabled || flipped} send={send} />
       </div>
       <div class="fader-bank">
-        <Fader fader={index} label={`${name} Fader`} level={strip?.fader} disabled={disabled} send={send} />
+        <Fader fader={index} label={`${name}, Strip ${index + 1} Fader`} level={strip?.fader}
+          valueText={flipped ? strip?.scribble_bottom.trim() || '--' : undefined} disabled={disabled} send={send} />
         <Meter meter={strip?.meter} label={`${name} Meter`} />
       </div>
       <div class="strip-index">{String(index + 1).padStart(2, '0')}</div>
@@ -108,6 +112,7 @@ export function MasterStrip({ level, disabled, send }: Controls & { level?: Fade
 
 export function MixerDeck({ snapshot, disabled, send }: Controls & { snapshot: MixerSnapshot | null }) {
   const [half, setHalf] = useState(0);
+  const flipped = !!snapshot && snapshot.flip !== 'off';
   return (
     <main class="mixer" aria-label="Mixer Deck">
       <div class="deck-legend">
@@ -118,12 +123,15 @@ export function MixerDeck({ snapshot, disabled, send }: Controls & { snapshot: M
         </div>
         <span class="legend-count">8 STRIPS <b>+</b> MASTER</span>
       </div>
-      <div class="deck" data-half={half}>
+      {flipped && <div class="detail-status" data-flipped="true" role="status">
+        FLIP ACTIVE: {snapshot.assign_mode.send !== 'off' ? 'Send levels' : snapshot.assign_mode.plugin !== 'off' ? 'Plug-In parameters' : 'V-Pot targets'} on Strip Faders. Master unchanged.
+      </div>}
+      <div class="deck" data-half={half} data-flipped={flipped}>
         {[0, 1].map(group => (
           <div class="strip-group" data-group={group} key={group}>
             {Array.from({ length: STRIP_COUNT / 2 }, (_, i) => {
               const index = group * (STRIP_COUNT / 2) + i;
-              return <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} send={send} key={index} />;
+              return <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} send={send} flipped={flipped} key={index} />;
             })}
           </div>
         ))}

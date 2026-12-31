@@ -4,18 +4,32 @@ export const FADER_MAX = 16_383;
 
 export const stripButtons = ['rec', 'solo', 'mute', 'select'] as const;
 export const navigationButtons = ['bank_left', 'bank_right', 'channel_left', 'channel_right'] as const;
+export const assignModes = ['pan', 'send', 'plugin', 'track', 'eq', 'instrument'] as const;
+export const modifiers = ['shift', 'option', 'control', 'alt'] as const;
+const globalButtons = [...navigationButtons, ...assignModes.map(mode => `assign_${mode}` as const), 'flip'] as const;
 
 export type BridgeMode = 'demo' | 'live';
 export type LedState = 'off' | 'flash' | 'on';
 export type StripButton = typeof stripButtons[number];
 export type NavigationButton = typeof navigationButtons[number];
-export type ButtonId = { kind: StripButton; strip: number } | { kind: NavigationButton };
+export type AssignMode = typeof assignModes[number];
+export type Modifier = typeof modifiers[number];
+export type ButtonId =
+  | { kind: StripButton; strip: number }
+  | { kind: typeof globalButtons[number] }
+  | { kind: 'modifier'; modifier: Modifier }
+  | { kind: 'function_key'; index: number };
+export type ModifiedAction =
+  | { type: 'button'; button: Exclude<ButtonId, { kind: 'modifier' }> }
+  | { type: 'vpot_press'; strip: number };
 
 export type RigCommand =
   | { type: 'fader_touch'; fader: number; touched: boolean }
   | { type: 'fader_move'; fader: number; position: number }
   | { type: 'button'; button: ButtonId }
   | { type: 'select_press'; strip: number; pressed: boolean }
+  | { type: 'send_select'; slot: number }
+  | { type: 'modified'; modifier: Modifier; action: ModifiedAction }
   | { type: 'vpot_turn'; strip: number; delta: number }
   | { type: 'vpot_press'; strip: number };
 
@@ -49,6 +63,10 @@ export interface MixerSnapshot {
   strips: StripSnapshot[];
   master: FaderSnapshot;
   navigation: Record<NavigationButton, LedState>;
+  assign_mode: Record<AssignMode, LedState>;
+  flip: LedState;
+  modifiers: Record<Modifier, LedState>;
+  function_keys: LedState[];
 }
 
 export type ServerEvent =
@@ -65,7 +83,7 @@ export function serializeCommand(command: RigCommand): string {
 export function parseCommand(text: string): RigCommand | null {
   const message = parseWire(text);
   if (!message) return null;
-  const { type, fader, position, touched, button, strip, delta, pressed } = message;
+  const { type, fader, position, touched, strip, delta, pressed, slot, modifier, action } = message;
   switch (type) {
     case 'fader_touch':
       return intInRange(fader, 0, MASTER_FADER) && typeof touched === 'boolean'
@@ -82,17 +100,32 @@ export function parseCommand(text: string): RigCommand | null {
     case 'vpot_press':
       return intInRange(strip, 0, STRIP_COUNT - 1) ? { type, strip } : null;
     case 'button': {
-      if (!isRecord(button)) return null;
-      const { kind, strip } = button;
-      if (oneOf(kind, navigationButtons)) return { type, button: { kind } };
-      if (oneOf(kind, stripButtons) && intInRange(strip, 0, STRIP_COUNT - 1)) {
-        return { type, button: { kind, strip } };
+      const button = parseButton(message.button);
+      return button ? { type, button } : null;
+    }
+    case 'send_select':
+      return intInRange(slot, 0, STRIP_COUNT - 1) ? { type, slot } : null;
+    case 'modified': {
+      if (!oneOf(modifier, modifiers) || !isRecord(action)) return null;
+      if (action.type === 'vpot_press' && intInRange(action.strip, 0, STRIP_COUNT - 1)) {
+        return { type, modifier, action: { type: 'vpot_press', strip: action.strip } };
       }
-      return null;
+      const button = action.type === 'button' ? parseButton(action.button) : null;
+      return button && button.kind !== 'modifier' ? { type, modifier, action: { type: 'button', button } } : null;
     }
     default:
       return null;
   }
+}
+
+function parseButton(value: unknown): ButtonId | null {
+  if (!isRecord(value)) return null;
+  const { kind, strip, modifier, index } = value;
+  if (oneOf(kind, globalButtons)) return { kind };
+  if (oneOf(kind, stripButtons) && intInRange(strip, 0, STRIP_COUNT - 1)) return { kind, strip };
+  if (kind === 'modifier' && oneOf(modifier, modifiers)) return { kind, modifier };
+  if (kind === 'function_key' && intInRange(index, 0, 3)) return { kind, index };
+  return null;
 }
 
 export function parseServerEvent(text: string): ServerEvent | null {
@@ -122,10 +155,12 @@ function parseWire(text: string): Record<string, unknown> | null {
 
 function isSnapshot(value: unknown): value is MixerSnapshot {
   if (!isRecord(value)) return false;
-  const { strips, master, mode, navigation } = value;
+  const { strips, master, mode, navigation, assign_mode, flip, modifiers: modifierLeds, function_keys } = value;
   return (mode === 'demo' || mode === 'live') && isFader(master)
     && Array.isArray(strips) && strips.length === STRIP_COUNT && strips.every(isStrip)
-    && isRecord(navigation) && navigationButtons.every(key => isLed(navigation[key]));
+    && isLedMap(navigation, navigationButtons) && isLedMap(assign_mode, assignModes)
+    && isLed(flip) && isLedMap(modifierLeds, modifiers)
+    && Array.isArray(function_keys) && function_keys.length === 4 && function_keys.every(isLed);
 }
 
 function isStrip(value: unknown): value is StripSnapshot {
@@ -150,6 +185,10 @@ function isCellLine(value: unknown): boolean {
 function isFader(value: unknown): value is FaderSnapshot {
   return isRecord(value) && intInRange(value.position, 0, FADER_MAX)
     && (value.db_tenths === null || intInRange(value.db_tenths, -32768, 32767));
+}
+
+function isLedMap(value: unknown, keys: readonly string[]): boolean {
+  return isRecord(value) && keys.every(key => isLed(value[key]));
 }
 
 function isLed(value: unknown): value is LedState {

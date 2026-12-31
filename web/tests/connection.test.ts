@@ -72,6 +72,20 @@ describe('RigConnection', () => {
     expect(test.commands).toEqual(expected);
   });
 
+  it('flushes queued fader moves before Send selection, Flip or a modified panel action', () => {
+    const test = setup();
+    test.open();
+    const commands: RigCommand[] = [
+      move(0, 200), { type: 'send_select', slot: 3 },
+      move(0, 300), { type: 'button', button: { kind: 'flip' } },
+      { type: 'modified', modifier: 'option', action: { type: 'vpot_press', strip: 0 } },
+      { type: 'modified', modifier: 'control', action: { type: 'button', button: { kind: 'function_key', index: 3 } } },
+    ];
+    for (const command of commands) test.rig.send(command);
+    test.frame();
+    expect(test.commands).toEqual(commands);
+  });
+
   it('keeps a held fader optimistic without hiding other fader, scribble or LED updates', () => {
     const test = setup();
     test.open();

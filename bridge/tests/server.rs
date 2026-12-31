@@ -4,7 +4,8 @@ use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use gigkrew_bridge::{
     protocol::{
-        BridgeMode, ButtonId, LedState, MeterSnapshot, MixerSnapshot, RigCommand, ServerEvent, Wire,
+        BridgeMode, ButtonId, LedState, MeterSnapshot, MixerSnapshot, ModifiedAction, Modifier,
+        RigCommand, ServerEvent, Wire,
     },
     server::{BridgeState, build_router},
     transport::{demo::DemoRigAdapter, fake::FakeMidiTransport},
@@ -133,6 +134,109 @@ async fn commands_send_mcu_frames_and_both_clients_follow_fader_and_daw_feedback
     let feedback = snapshot(&mut second).await;
     assert_eq!(feedback.strips[1].mute, LedState::On);
     assert_eq!(feedback, snapshot(&mut first).await);
+}
+
+#[tokio::test]
+async fn sends_and_plugin_commands_reach_the_daw_and_led_feedback_reaches_the_surface() {
+    let (router, transport) = fake_bridge();
+    let mut ws = client(router).await;
+    let initial = snapshot(&mut ws).await;
+    assert_eq!(initial.flip, LedState::Off);
+
+    let flip = RigCommand::Button {
+        button: ButtonId::Flip,
+    };
+    let send_pick = RigCommand::SendSelect { slot: 4 };
+    let f_key = RigCommand::Modified {
+        modifier: Modifier::Shift,
+        action: ModifiedAction::Button {
+            button: ButtonId::FunctionKey { index: 1 },
+        },
+    };
+    command(
+        &mut ws,
+        RigCommand::FaderTouch {
+            fader: 0,
+            touched: true,
+        },
+    )
+    .await;
+    for blocked in [flip, send_pick, f_key] {
+        command(&mut ws, blocked).await;
+        assert_eq!(
+            event(&mut ws).await,
+            ServerEvent::Error {
+                message: "Release Strip Faders before navigating".into()
+            }
+        );
+    }
+    assert_eq!(transport.take_sent(), [vec![0x90, 0x68, 127]]);
+    command(
+        &mut ws,
+        RigCommand::FaderTouch {
+            fader: 0,
+            touched: false,
+        },
+    )
+    .await;
+    for cmd in [
+        send_pick,
+        RigCommand::Modified {
+            modifier: Modifier::Option,
+            action: ModifiedAction::VpotPress { strip: 2 },
+        },
+        flip,
+        RigCommand::Button {
+            button: ButtonId::AssignPlugin,
+        },
+        RigCommand::Button {
+            button: ButtonId::BankRight,
+        },
+        RigCommand::Button {
+            button: ButtonId::ChannelRight,
+        },
+        f_key,
+        RigCommand::FaderMove {
+            fader: 8,
+            position: 100,
+        },
+    ] {
+        command(&mut ws, cmd).await;
+    }
+    assert_eq!(snapshot(&mut ws).await.master.position, 100);
+    assert_eq!(
+        transport.take_sent(),
+        [
+            vec![0x90, 0x68, 0],
+            vec![0x90, 0x29, 127],
+            vec![0x90, 0x1C, 127],
+            vec![0x90, 0x1C, 0],
+            vec![0x90, 0x29, 0],
+            vec![0x90, 0x47, 127],
+            vec![0x90, 0x22, 127],
+            vec![0x90, 0x22, 0],
+            vec![0x90, 0x47, 0],
+            vec![0x90, 0x32, 127],
+            vec![0x90, 0x32, 0],
+            vec![0x90, 0x2B, 127],
+            vec![0x90, 0x2B, 0],
+            vec![0x90, 0x2F, 127],
+            vec![0x90, 0x2F, 0],
+            vec![0x90, 0x31, 127],
+            vec![0x90, 0x31, 0],
+            vec![0x90, 0x46, 127],
+            vec![0x90, 0x37, 127],
+            vec![0x90, 0x37, 0],
+            vec![0x90, 0x46, 0],
+            vec![0xE8, 100, 0],
+        ]
+    );
+    transport.inject(vec![0x90, 0x32, 1]);
+    assert_eq!(snapshot(&mut ws).await.flip, LedState::Flash);
+    transport.inject(vec![0x90, 0x2B, 127]);
+    assert_eq!(snapshot(&mut ws).await.assign_mode.plugin, LedState::On);
+    transport.inject(vec![0x90, 0x37, 127]);
+    assert_eq!(snapshot(&mut ws).await.function_keys[1], LedState::On);
 }
 
 #[tokio::test(start_paused = true)]

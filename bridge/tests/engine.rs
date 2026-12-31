@@ -1,8 +1,8 @@
 use gigkrew_bridge::{
     engine::MixerEngine,
     protocol::{
-        BridgeMode, ButtonId, FADER_MAX, LedState, MASTER_FADER, MeterSnapshot, RigCommand,
-        VpotRingMode, VpotSnapshot,
+        BridgeMode, ButtonId, FADER_MAX, LedState, MASTER_FADER, MeterSnapshot, ModifiedAction,
+        Modifier, RigCommand, VpotRingMode, VpotSnapshot,
     },
 };
 
@@ -192,6 +192,142 @@ fn note_bangs_and_led_states_cover_strip_and_navigation_buttons() {
         ],
         [LedState::Flash; 4]
     );
+}
+
+#[test]
+fn assign_flip_modifier_and_function_notes_round_trip() {
+    use ButtonId::*;
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    let buttons = [
+        (AssignTrack, 0x28),
+        (AssignSend, 0x29),
+        (AssignPan, 0x2A),
+        (AssignPlugin, 0x2B),
+        (AssignEq, 0x2C),
+        (AssignInstrument, 0x2D),
+        (Flip, 0x32),
+        (
+            Modifier {
+                modifier: self::Modifier::Shift,
+            },
+            0x46,
+        ),
+        (
+            Modifier {
+                modifier: self::Modifier::Option,
+            },
+            0x47,
+        ),
+        (
+            Modifier {
+                modifier: self::Modifier::Control,
+            },
+            0x48,
+        ),
+        (
+            Modifier {
+                modifier: self::Modifier::Alt,
+            },
+            0x49,
+        ),
+        (FunctionKey { index: 0 }, 0x36),
+        (FunctionKey { index: 1 }, 0x37),
+        (FunctionKey { index: 2 }, 0x38),
+        (FunctionKey { index: 3 }, 0x39),
+    ];
+    for (button, note) in buttons {
+        assert_eq!(
+            engine
+                .apply_command(RigCommand::Button { button }, 0)
+                .frames,
+            [vec![0x90, note, 127], vec![0x90, note, 0]]
+        );
+    }
+    for (velocity, expected) in [
+        (1, LedState::Flash),
+        (127, LedState::On),
+        (0, LedState::Off),
+    ] {
+        for (_, note) in buttons {
+            assert!(engine.apply_midi(&[0x90, note, velocity], 0).state_changed);
+            assert!(!engine.apply_midi(&[0x90, note, 100], 0).state_changed);
+        }
+        let snapshot = engine.snapshot();
+        let assign = snapshot.assign_mode;
+        let modifiers = snapshot.modifiers;
+        assert_eq!(
+            [
+                assign.track,
+                assign.send,
+                assign.pan,
+                assign.plugin,
+                assign.eq,
+                assign.instrument
+            ],
+            [expected; 6]
+        );
+        assert_eq!(snapshot.flip, expected);
+        assert_eq!(
+            [
+                modifiers.shift,
+                modifiers.option,
+                modifiers.control,
+                modifiers.alt
+            ],
+            [expected; 4]
+        );
+        assert_eq!(snapshot.function_keys, [expected; 4]);
+    }
+}
+
+#[test]
+fn held_send_pick_and_modifier_actions_are_balanced_and_reject_invalid_targets() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    for (command, held, target) in [
+        (RigCommand::SendSelect { slot: 7 }, 0x29, 0x1F),
+        (
+            RigCommand::Modified {
+                modifier: Modifier::Option,
+                action: ModifiedAction::VpotPress { strip: 7 },
+            },
+            0x47,
+            0x27,
+        ),
+        (
+            RigCommand::Modified {
+                modifier: Modifier::Control,
+                action: ModifiedAction::Button {
+                    button: ButtonId::FunctionKey { index: 3 },
+                },
+            },
+            0x48,
+            0x39,
+        ),
+    ] {
+        let effect = engine.apply_command(command, 0);
+        assert!(!effect.state_changed);
+        assert_eq!(
+            effect.frames,
+            [
+                vec![0x90, held, 127],
+                vec![0x90, target, 127],
+                vec![0x90, target, 0],
+                vec![0x90, held, 0]
+            ]
+        );
+    }
+    for command in [
+        RigCommand::SendSelect { slot: 8 },
+        RigCommand::Modified {
+            modifier: Modifier::Option,
+            action: ModifiedAction::VpotPress { strip: 8 },
+        },
+        RigCommand::Button {
+            button: ButtonId::FunctionKey { index: 4 },
+        },
+    ] {
+        assert!(engine.apply_command(command, 0).frames.is_empty());
+    }
 }
 
 #[test]

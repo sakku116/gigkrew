@@ -25,6 +25,15 @@ pub enum ButtonId {
     Solo { strip: u8 },
     Mute { strip: u8 },
     Select { strip: u8 },
+    AssignTrack,
+    AssignSend,
+    AssignPan,
+    AssignPlugin,
+    AssignEq,
+    AssignInstrument,
+    Flip,
+    Modifier { modifier: Modifier },
+    FunctionKey { index: u8 },
     BankLeft,
     BankRight,
     ChannelLeft,
@@ -32,14 +41,53 @@ pub enum ButtonId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Modifier {
+    Shift,
+    Option,
+    Control,
+    Alt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ModifiedAction {
+    Button { button: ButtonId },
+    VpotPress { strip: u8 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RigCommand {
-    FaderTouch { fader: u8, touched: bool },
-    FaderMove { fader: u8, position: u16 },
-    Button { button: ButtonId },
-    SelectPress { strip: u8, pressed: bool },
-    VpotTurn { strip: u8, delta: i8 },
-    VpotPress { strip: u8 },
+    FaderTouch {
+        fader: u8,
+        touched: bool,
+    },
+    FaderMove {
+        fader: u8,
+        position: u16,
+    },
+    Button {
+        button: ButtonId,
+    },
+    SelectPress {
+        strip: u8,
+        pressed: bool,
+    },
+    SendSelect {
+        slot: u8,
+    },
+    Modified {
+        modifier: Modifier,
+        action: ModifiedAction,
+    },
+    VpotTurn {
+        strip: u8,
+        delta: i8,
+    },
+    VpotPress {
+        strip: u8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +110,10 @@ pub struct MixerSnapshot {
     pub strips: [StripSnapshot; STRIP_COUNT],
     pub master: FaderSnapshot,
     pub navigation: NavigationSnapshot,
+    pub assign_mode: AssignModeSnapshot,
+    pub flip: LedState,
+    pub modifiers: ModifierSnapshot,
+    pub function_keys: [LedState; 4],
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +164,24 @@ pub struct NavigationSnapshot {
     pub bank_right: LedState,
     pub channel_left: LedState,
     pub channel_right: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssignModeSnapshot {
+    pub track: LedState,
+    pub send: LedState,
+    pub pan: LedState,
+    pub plugin: LedState,
+    pub eq: LedState,
+    pub instrument: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModifierSnapshot {
+    pub shift: LedState,
+    pub option: LedState,
+    pub control: LedState,
+    pub alt: LedState,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

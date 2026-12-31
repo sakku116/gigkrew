@@ -1,8 +1,8 @@
 use crate::{
     protocol::{
-        BridgeMode, ButtonId, FADER_MAX, FaderSnapshot, LedState, MASTER_FADER, MeterSnapshot,
-        MixerSnapshot, NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot, VpotRingMode,
-        VpotSnapshot,
+        AssignModeSnapshot, BridgeMode, ButtonId, FADER_MAX, FaderSnapshot, LedState, MASTER_FADER,
+        MeterSnapshot, MixerSnapshot, ModifiedAction, Modifier, ModifierSnapshot,
+        NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot, VpotRingMode, VpotSnapshot,
     },
     transport::MidiFrame,
 };
@@ -33,7 +33,7 @@ pub struct MixerEngine {
     positions: [u16; FADER_COUNT],
     touches: [Option<u64>; FADER_COUNT],
     lcd: [u8; LCD_WIDTH],
-    leds: [LedState; 0x32],
+    leds: [LedState; 0x4A],
     meters: [MeterSnapshot; STRIP_COUNT],
     peak_at: [u64; STRIP_COUNT],
     vpots: [VpotSnapshot; STRIP_COUNT],
@@ -46,7 +46,7 @@ impl MixerEngine {
             positions: [0; FADER_COUNT],
             touches: [None; FADER_COUNT],
             lcd: [b' '; LCD_WIDTH],
-            leds: [LedState::Off; 0x32],
+            leds: [LedState::Off; 0x4A],
             meters: [MeterSnapshot::default(); STRIP_COUNT],
             peak_at: [0; STRIP_COUNT],
             vpots: [VpotSnapshot::default(); STRIP_COUNT],
@@ -136,10 +136,26 @@ impl MixerEngine {
                     if pressed { 127 } else { 0 },
                 )]
             }
+            RigCommand::SendSelect { slot } => mcu::held_bang(
+                ButtonId::AssignSend,
+                mcu::note(ButtonId::Select { strip: slot }),
+            ),
+            RigCommand::Modified { modifier, action } => {
+                let target = match action {
+                    ModifiedAction::Button {
+                        button: ButtonId::Modifier { .. },
+                    } => None,
+                    ModifiedAction::Button { button } => mcu::note(button),
+                    ModifiedAction::VpotPress { strip } => mcu::vpot_note(strip),
+                };
+                mcu::held_bang(ButtonId::Modifier { modifier }, target)
+            }
             RigCommand::VpotTurn { strip, delta } if strip < MASTER_FADER && delta != 0 => {
                 vec![mcu::vpot_turn(strip, delta)]
             }
-            RigCommand::VpotPress { strip } if strip < MASTER_FADER => mcu::bang(0x20 + strip),
+            RigCommand::VpotPress { strip } => {
+                mcu::vpot_note(strip).map_or_else(Vec::new, mcu::bang)
+            }
             _ => Vec::new(),
         };
         CommandEffect {
@@ -200,6 +216,32 @@ impl MixerEngine {
                 channel_left: led(ButtonId::ChannelLeft),
                 channel_right: led(ButtonId::ChannelRight),
             },
+            assign_mode: AssignModeSnapshot {
+                track: led(ButtonId::AssignTrack),
+                send: led(ButtonId::AssignSend),
+                pan: led(ButtonId::AssignPan),
+                plugin: led(ButtonId::AssignPlugin),
+                eq: led(ButtonId::AssignEq),
+                instrument: led(ButtonId::AssignInstrument),
+            },
+            flip: led(ButtonId::Flip),
+            modifiers: ModifierSnapshot {
+                shift: led(ButtonId::Modifier {
+                    modifier: Modifier::Shift,
+                }),
+                option: led(ButtonId::Modifier {
+                    modifier: Modifier::Option,
+                }),
+                control: led(ButtonId::Modifier {
+                    modifier: Modifier::Control,
+                }),
+                alt: led(ButtonId::Modifier {
+                    modifier: Modifier::Alt,
+                }),
+            },
+            function_keys: std::array::from_fn(|index| {
+                led(ButtonId::FunctionKey { index: index as u8 })
+            }),
         }
     }
 }
@@ -287,6 +329,27 @@ pub(crate) mod mcu {
         Some(reply)
     }
 
+    pub(crate) const ASSIGN_BUTTONS: [ButtonId; 6] = [
+        ButtonId::AssignTrack,
+        ButtonId::AssignSend,
+        ButtonId::AssignPan,
+        ButtonId::AssignPlugin,
+        ButtonId::AssignEq,
+        ButtonId::AssignInstrument,
+    ];
+    const NAVIGATION_BUTTONS: [ButtonId; 4] = [
+        ButtonId::BankLeft,
+        ButtonId::BankRight,
+        ButtonId::ChannelLeft,
+        ButtonId::ChannelRight,
+    ];
+    const MODIFIERS: [Modifier; 4] = [
+        Modifier::Shift,
+        Modifier::Option,
+        Modifier::Control,
+        Modifier::Alt,
+    ];
+
     pub(crate) enum Message<'a> {
         Fader { fader: u8, position: u16 },
         Touch { fader: u8, touched: bool },
@@ -345,10 +408,13 @@ pub(crate) mod mcu {
                     0x08..=0x0F => ButtonId::Solo { strip: note - 0x08 },
                     0x10..=0x17 => ButtonId::Mute { strip: note - 0x10 },
                     0x18..=0x1F => ButtonId::Select { strip: note - 0x18 },
-                    0x2E => ButtonId::BankLeft,
-                    0x2F => ButtonId::BankRight,
-                    0x30 => ButtonId::ChannelLeft,
-                    0x31 => ButtonId::ChannelRight,
+                    0x28..=0x2D => ASSIGN_BUTTONS[(note - 0x28) as usize],
+                    0x2E..=0x31 => NAVIGATION_BUTTONS[(note - 0x2E) as usize],
+                    0x32 => ButtonId::Flip,
+                    0x36..=0x39 => ButtonId::FunctionKey { index: note - 0x36 },
+                    0x46..=0x49 => ButtonId::Modifier {
+                        modifier: MODIFIERS[(note - 0x46) as usize],
+                    },
                     _ => return None,
                 },
                 velocity: *velocity,
@@ -407,26 +473,50 @@ pub(crate) mod mcu {
         note_frame(0x68 + fader, if touched { 127 } else { 0 })
     }
 
-    pub(crate) fn note(button: ButtonId) -> Option<u8> {
+    pub(super) fn vpot_note(strip: u8) -> Option<u8> {
+        (strip < MASTER_FADER).then(|| 0x20 + strip)
+    }
+
+    pub(super) fn note(button: ButtonId) -> Option<u8> {
         let strip_note = |base, strip| (strip < MASTER_FADER).then(|| base + strip);
         match button {
             ButtonId::Rec { strip } => strip_note(0x00, strip),
             ButtonId::Solo { strip } => strip_note(0x08, strip),
             ButtonId::Mute { strip } => strip_note(0x10, strip),
             ButtonId::Select { strip } => strip_note(0x18, strip),
-            ButtonId::BankLeft => Some(0x2E),
-            ButtonId::BankRight => Some(0x2F),
-            ButtonId::ChannelLeft => Some(0x30),
-            ButtonId::ChannelRight => Some(0x31),
+            ButtonId::Flip => Some(0x32),
+            ButtonId::FunctionKey { index } => (index < 4).then(|| 0x36 + index),
+            ButtonId::Modifier { modifier } => table_note(&MODIFIERS, modifier, 0x46),
+            _ => table_note(&ASSIGN_BUTTONS, button, 0x28)
+                .or_else(|| table_note(&NAVIGATION_BUTTONS, button, 0x2E)),
         }
     }
 
-    pub(crate) fn note_frame(note: u8, velocity: u8) -> MidiFrame {
+    fn table_note<T: PartialEq>(table: &[T], key: T, base: u8) -> Option<u8> {
+        table
+            .iter()
+            .position(|item| *item == key)
+            .map(|index| base + index as u8)
+    }
+
+    pub(super) fn note_frame(note: u8, velocity: u8) -> MidiFrame {
         vec![0x90, note, velocity]
     }
 
-    pub(crate) fn bang(note: u8) -> Vec<MidiFrame> {
+    pub(super) fn bang(note: u8) -> Vec<MidiFrame> {
         vec![note_frame(note, 127), note_frame(note, 0)]
+    }
+
+    pub(super) fn held_bang(held: ButtonId, target: Option<u8>) -> Vec<MidiFrame> {
+        let (Some(held), Some(target)) = (note(held), target) else {
+            return Vec::new();
+        };
+        vec![
+            note_frame(held, 127),
+            note_frame(target, 127),
+            note_frame(target, 0),
+            note_frame(held, 0),
+        ]
     }
 
     pub(crate) fn led(button: ButtonId, on: bool) -> MidiFrame {

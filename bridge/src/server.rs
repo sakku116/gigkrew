@@ -28,8 +28,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::{
     engine::MixerEngine,
     protocol::{
-        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, RigCommand, STRIP_COUNT, ServerEvent,
-        Wire,
+        BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, RigCommand, STRIP_COUNT,
+        ServerEvent, Wire,
     },
     transport::{
         MidiFrame, MidiTransport, PortInventory, demo::DemoRigAdapter, midir::MidirAdapter,
@@ -283,17 +283,31 @@ impl BridgeState {
         };
         let mut mixer = self.mixer.lock().unwrap();
         let now_ms = self.now_ms();
-        if matches!(
-            command,
-            RigCommand::SelectPress { pressed: true, .. }
-                | RigCommand::Button {
-                    button: ButtonId::BankLeft
-                        | ButtonId::BankRight
-                        | ButtonId::ChannelLeft
-                        | ButtonId::ChannelRight
-                        | ButtonId::Select { .. },
-                }
-        ) {
+        let changes_target = match command {
+            RigCommand::SelectPress { pressed: true, .. } | RigCommand::SendSelect { .. } => true,
+            RigCommand::Button { button }
+            | RigCommand::Modified {
+                action: ModifiedAction::Button { button },
+                ..
+            } => matches!(
+                button,
+                ButtonId::BankLeft
+                    | ButtonId::BankRight
+                    | ButtonId::ChannelLeft
+                    | ButtonId::ChannelRight
+                    | ButtonId::Select { .. }
+                    | ButtonId::AssignTrack
+                    | ButtonId::AssignSend
+                    | ButtonId::AssignPan
+                    | ButtonId::AssignPlugin
+                    | ButtonId::AssignEq
+                    | ButtonId::AssignInstrument
+                    | ButtonId::Flip
+                    | ButtonId::FunctionKey { .. }
+            ),
+            _ => false,
+        };
+        if changes_target {
             let message = if mixer.select_held.is_some() {
                 Some("Release Select before navigating")
             } else if (0..MASTER_FADER).any(|fader| mixer.engine.touch_active(fader, now_ms)) {

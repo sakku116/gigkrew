@@ -14,7 +14,23 @@
     {"v":"v1","type":"select_press","strip":7,"pressed":true},
     {"v":"v1","type":"select_press","strip":7,"pressed":false},
     {"v":"v1","type":"vpot_turn","strip":7,"delta":-7},
-    {"v":"v1","type":"vpot_press","strip":7}
+    {"v":"v1","type":"vpot_press","strip":7},
+    {"v":"v1","type":"button","button":{"kind":"assign_track"}},
+    {"v":"v1","type":"button","button":{"kind":"assign_send"}},
+    {"v":"v1","type":"button","button":{"kind":"assign_pan"}},
+    {"v":"v1","type":"button","button":{"kind":"assign_plugin"}},
+    {"v":"v1","type":"button","button":{"kind":"assign_eq"}},
+    {"v":"v1","type":"button","button":{"kind":"assign_instrument"}},
+    {"v":"v1","type":"button","button":{"kind":"flip"}},
+    {"v":"v1","type":"button","button":{"kind":"modifier","modifier":"shift"}},
+    {"v":"v1","type":"button","button":{"kind":"modifier","modifier":"option"}},
+    {"v":"v1","type":"button","button":{"kind":"modifier","modifier":"control"}},
+    {"v":"v1","type":"button","button":{"kind":"modifier","modifier":"alt"}},
+    {"v":"v1","type":"button","button":{"kind":"function_key","index":0}},
+    {"v":"v1","type":"button","button":{"kind":"function_key","index":3}},
+    {"v":"v1","type":"send_select","slot":7},
+    {"v":"v1","type":"modified","modifier":"option","action":{"type":"vpot_press","strip":7}},
+    {"v":"v1","type":"modified","modifier":"control","action":{"type":"button","button":{"kind":"function_key","index":3}}}
   ],
   "events": [
     {
@@ -33,7 +49,11 @@
           {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"single","value":0,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"}
         ],
         "master":{"position":12287,"db_tenths":0},
-        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"}
+        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"},
+        "assign_mode":{"track":"off","send":"on","pan":"off","plugin":"off","eq":"off","instrument":"off"},
+        "flip":"on",
+        "modifiers":{"shift":"flash","option":"off","control":"on","alt":"off"},
+        "function_keys":["on","off","flash","off"]
       }
     },
     {"v":"v1","type":"error","message":"Expected a v1 Rig Command"},
