@@ -1,15 +1,18 @@
 use std::{error::Error, io, path::PathBuf, sync::Arc};
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use gigkrew_bridge::{
     protocol::BridgeMode,
     server::{AccessGate, BridgeConfig, serve},
     transport::{MidiTransport, demo::DemoRigAdapter, midir::MidirAdapter},
+    updater::{self, UpdateOptions},
 };
 
 #[derive(Parser)]
 #[command(version, about = "GigKrew Bridge")]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Start the built-in Demo Rig.
     #[arg(long, conflicts_with_all = ["midi_in", "midi_out"])]
     demo: bool,
@@ -29,9 +32,48 @@ struct Args {
     pin: Option<String>,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// Check for or install a verified release.
+    #[command(disable_version_flag = true)]
+    Update {
+        #[arg(long)]
+        check: bool,
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long, default_value = "sakku116/gigkrew")]
+        repo: String,
+    },
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if let Some(Command::Update {
+        check,
+        version,
+        repo,
+    }) = args.command
+    {
+        let options = UpdateOptions {
+            check_only: check,
+            version,
+            repo,
+            api_base: std::env::var("GIGKREW_RELEASE_API_BASE")
+                .unwrap_or_else(|_| "https://api.github.com".into()),
+            github_token: std::env::var("GITHUB_TOKEN").ok(),
+            current_version: env!("CARGO_PKG_VERSION").into(),
+            current_exe: std::env::current_exe()?,
+            target_platform: updater::platform(std::env::consts::OS, std::env::consts::ARCH)
+                .map_err(io::Error::other)?
+                .into(),
+        };
+        let message = tokio::task::spawn_blocking(move || updater::update(&options))
+            .await?
+            .map_err(io::Error::other)?;
+        println!("{message}");
+        return Ok(());
+    }
     if let Some(dir) = &args.web_dir
         && !dir.join("index.html").is_file()
     {
@@ -66,4 +108,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_cli_flags_and_update_parse() {
+        assert!(Args::try_parse_from(["gigkrew", "--demo"]).unwrap().demo);
+        assert!(
+            Args::try_parse_from([
+                "gigkrew",
+                "--port",
+                "8787",
+                "--midi-in",
+                "in",
+                "--midi-out",
+                "out",
+                "--web-dir",
+                ".",
+                "--pin",
+                "1234"
+            ])
+            .is_ok()
+        );
+        assert!(Args::try_parse_from(["gigkrew", "--no-auth"]).is_ok());
+        assert!(matches!(
+            Args::try_parse_from(["gigkrew", "update", "--check"])
+                .unwrap()
+                .command,
+            Some(Command::Update { check: true, .. })
+        ));
+        assert!(
+            matches!(Args::try_parse_from(["gigkrew", "update", "--version", "v0.2.0"]).unwrap().command, Some(Command::Update { version: Some(tag), .. }) if tag == "v0.2.0")
+        );
+    }
 }
