@@ -24,7 +24,7 @@ tempfile = "3"
 subtle = "2.6.1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tower-http = { version = "0.6", features = ["fs"] }
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
