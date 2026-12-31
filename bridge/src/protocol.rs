@@ -1,0 +1,89 @@
+use serde::{Deserialize, Serialize};
+
+pub const STRIP_COUNT: usize = 8;
+pub const MASTER_FADER: u8 = STRIP_COUNT as u8;
+pub const FADER_MAX: u16 = 16_383;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "v")]
+pub enum Wire<T> {
+    #[serde(rename = "v1")]
+    V1(T),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeMode {
+    Demo,
+    Live,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ButtonId {
+    Rec { strip: u8 },
+    Solo { strip: u8 },
+    Mute { strip: u8 },
+    Select { strip: u8 },
+    BankLeft,
+    BankRight,
+    ChannelLeft,
+    ChannelRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RigCommand {
+    FaderTouch { fader: u8, touched: bool },
+    FaderMove { fader: u8, position: u16 },
+    Button { button: ButtonId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerEvent {
+    Snapshot { snapshot: Box<MixerSnapshot> },
+    Error { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MixerSnapshot {
+    pub mode: BridgeMode,
+    pub strips: [StripSnapshot; STRIP_COUNT],
+    pub master: FaderSnapshot,
+    pub navigation: NavigationSnapshot,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StripSnapshot {
+    pub scribble_top: String,
+    pub scribble_bottom: String,
+    pub fader: FaderSnapshot,
+    pub rec: LedState,
+    pub solo: LedState,
+    pub mute: LedState,
+    pub select: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaderSnapshot {
+    pub position: u16,
+    pub db_tenths: Option<i16>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavigationSnapshot {
+    pub bank_left: LedState,
+    pub bank_right: LedState,
+    pub channel_left: LedState,
+    pub channel_right: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedState {
+    #[default]
+    Off,
+    Flash,
+    On,
+}

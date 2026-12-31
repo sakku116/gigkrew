@@ -1,0 +1,176 @@
+use gigkrew_bridge::{
+    engine::MixerEngine,
+    protocol::{BridgeMode, ButtonId, FADER_MAX, LedState, MASTER_FADER, RigCommand},
+};
+
+#[test]
+fn pitch_bend_round_trips_for_every_fader_including_master() {
+    let mut outgoing = MixerEngine::new(BridgeMode::Demo);
+    let mut incoming = MixerEngine::new(BridgeMode::Live);
+    for fader in 0..=MASTER_FADER {
+        for position in [1, 127, 128, 0x1234, FADER_MAX, 0] {
+            let encoded = outgoing.apply_command(RigCommand::FaderMove { fader, position }, 0);
+            let expected = vec![0xE0 + fader, (position % 128) as u8, (position / 128) as u8];
+            assert_eq!(encoded.frames, vec![expected.clone()]);
+            assert!(encoded.state_changed);
+            assert!(incoming.apply_midi(&expected, 0).state_changed);
+            let snapshot = incoming.snapshot();
+            let level = if fader == MASTER_FADER {
+                snapshot.master
+            } else {
+                snapshot.strips[fader as usize].fader
+            };
+            assert_eq!(level.position, position);
+            assert_eq!(level.db_tenths.is_none(), position == 0);
+        }
+    }
+}
+
+#[test]
+fn fader_touch_suppresses_echo_until_release_or_inactivity() {
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    let touch = |touched| RigCommand::FaderTouch {
+        fader: MASTER_FADER,
+        touched,
+    };
+    assert_eq!(
+        engine.apply_command(touch(true), 0).frames,
+        vec![vec![0x90, 0x70, 127]]
+    );
+    let drag = RigCommand::FaderMove {
+        fader: MASTER_FADER,
+        position: 9_000,
+    };
+    engine.apply_command(drag, 4_000);
+    assert!(!engine.apply_midi(&[0xE8, 1, 0], 4_000).state_changed);
+    assert!(engine.apply_midi(&[0xE7, 1, 0], 4_000).state_changed);
+    assert_eq!(engine.snapshot().master.position, 9_000);
+    assert!(!engine.tick(5_000));
+    assert!(engine.tick(9_000));
+    assert!(!engine.tick(9_001));
+    assert!(engine.apply_midi(&[0xE8, 1, 0], 9_001).state_changed);
+    engine.apply_command(touch(true), 9_002);
+    assert_eq!(
+        engine.apply_command(touch(false), 9_003).frames,
+        vec![vec![0x90, 0x70, 0]]
+    );
+    assert!(engine.apply_midi(&[0xE8, 2, 0], 9_004).state_changed);
+    assert_eq!(engine.snapshot().master.position, 2);
+}
+
+#[test]
+fn scribble_strip_accepts_all_device_ids_and_updates_cells_across_row_boundaries() {
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    for (device, offset, text) in [
+        (0x10, 0, b"Kick   Snare  ".as_slice()),
+        (0x14, 55, b"XDRUMS  "),
+        (0x15, 57, b"irect"),
+    ] {
+        let mut frame = vec![0xF0, 0, 0, 0x66, device, 0x12, offset];
+        frame.extend(text);
+        frame.push(0xF7);
+        assert!(engine.apply_midi(&frame, 0).state_changed);
+        assert!(!engine.apply_midi(&frame, 0).state_changed);
+    }
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot.strips[0].scribble_top, "Kick   ");
+    assert_eq!(snapshot.strips[0].scribble_bottom, "Direct ");
+    assert_eq!(snapshot.strips[1].scribble_top, "Snare  ");
+    assert_eq!(snapshot.strips[7].scribble_top, "      X");
+    assert_eq!(snapshot.strips[7].scribble_bottom, "       ");
+}
+
+#[test]
+fn note_bangs_and_led_states_cover_strip_and_navigation_buttons() {
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    for strip in 0..8 {
+        for (button, note) in [
+            (ButtonId::Rec { strip }, strip),
+            (ButtonId::Solo { strip }, 0x08 + strip),
+            (ButtonId::Mute { strip }, 0x10 + strip),
+            (ButtonId::Select { strip }, 0x18 + strip),
+        ] {
+            assert_eq!(
+                engine
+                    .apply_command(RigCommand::Button { button }, 0)
+                    .frames,
+                vec![vec![0x90, note, 127], vec![0x90, note, 0]]
+            );
+            for (velocity, expected) in [
+                (1, LedState::Flash),
+                (127, LedState::On),
+                (0, LedState::Off),
+            ] {
+                assert!(engine.apply_midi(&[0x90, note, velocity], 0).state_changed);
+                let snapshot = &engine.snapshot().strips[strip as usize];
+                let actual = match button {
+                    ButtonId::Rec { .. } => snapshot.rec,
+                    ButtonId::Solo { .. } => snapshot.solo,
+                    ButtonId::Mute { .. } => snapshot.mute,
+                    ButtonId::Select { .. } => snapshot.select,
+                    _ => unreachable!(),
+                };
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+    for (button, note) in [
+        (ButtonId::BankLeft, 0x2E),
+        (ButtonId::BankRight, 0x2F),
+        (ButtonId::ChannelLeft, 0x30),
+        (ButtonId::ChannelRight, 0x31),
+    ] {
+        assert_eq!(
+            engine
+                .apply_command(RigCommand::Button { button }, 0)
+                .frames,
+            vec![vec![0x90, note, 127], vec![0x90, note, 0]]
+        );
+        assert!(engine.apply_midi(&[0x90, note, 1], 0).state_changed);
+    }
+    let nav = engine.snapshot().navigation;
+    assert_eq!(
+        [
+            nav.bank_left,
+            nav.bank_right,
+            nav.channel_left,
+            nav.channel_right
+        ],
+        [LedState::Flash; 4]
+    );
+}
+
+#[test]
+fn invalid_commands_and_malformed_frames_never_change_state() {
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    let before = engine.snapshot();
+    for bytes in [
+        &[0xE0, 128, 12][..],
+        &[0xE0, 0],
+        &[0xE9, 1, 0],
+        &[0x90, 0x10, 64],
+        &[0xF0, 0, 0, 0x66, 0x14, 0x12, 112, b'A', 0xF7],
+        &[0xF0, 0, 0, 0x66, 0x16, 0x12, 0, b'A', 0xF7],
+        &[0xF0, 0, 0, 0x66, 0x14, 0x12, 0, b'A'],
+    ] {
+        assert!(!engine.apply_midi(bytes, 0).state_changed);
+    }
+    for command in [
+        RigCommand::FaderTouch {
+            fader: 9,
+            touched: true,
+        },
+        RigCommand::FaderMove {
+            fader: 0,
+            position: FADER_MAX + 1,
+        },
+        RigCommand::Button {
+            button: ButtonId::Mute { strip: 255 },
+        },
+    ] {
+        let effect = engine.apply_command(command, 0);
+        assert!(effect.frames.is_empty());
+        assert!(!effect.state_changed);
+    }
+    assert_eq!(before, engine.snapshot());
+}

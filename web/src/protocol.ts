@@ -1,0 +1,129 @@
+export const STRIP_COUNT = 8;
+export const MASTER_FADER = STRIP_COUNT;
+export const FADER_MAX = 16_383;
+
+export const stripButtons = ['rec', 'solo', 'mute', 'select'] as const;
+export const navigationButtons = ['bank_left', 'bank_right', 'channel_left', 'channel_right'] as const;
+
+export type BridgeMode = 'demo' | 'live';
+export type LedState = 'off' | 'flash' | 'on';
+export type StripButton = typeof stripButtons[number];
+export type NavigationButton = typeof navigationButtons[number];
+export type ButtonId = { kind: StripButton; strip: number } | { kind: NavigationButton };
+
+export type RigCommand =
+  | { type: 'fader_touch'; fader: number; touched: boolean }
+  | { type: 'fader_move'; fader: number; position: number }
+  | { type: 'button'; button: ButtonId };
+
+export interface FaderSnapshot {
+  position: number;
+  db_tenths: number | null;
+}
+
+export type StripSnapshot = Record<StripButton, LedState> & {
+  scribble_top: string;
+  scribble_bottom: string;
+  fader: FaderSnapshot;
+};
+
+export interface MixerSnapshot {
+  mode: BridgeMode;
+  strips: StripSnapshot[];
+  master: FaderSnapshot;
+  navigation: Record<NavigationButton, LedState>;
+}
+
+export type ServerEvent =
+  | { type: 'snapshot'; snapshot: MixerSnapshot }
+  | { type: 'error'; message: string };
+
+const version = { v: 'v1' } as const;
+
+export function serializeCommand(command: RigCommand): string {
+  return JSON.stringify({ ...command, ...version });
+}
+
+export function parseCommand(text: string): RigCommand | null {
+  const message = parseWire(text);
+  if (!message) return null;
+  const { type, fader, position, touched, button } = message;
+  switch (type) {
+    case 'fader_touch':
+      return intInRange(fader, 0, MASTER_FADER) && typeof touched === 'boolean'
+        ? { type, fader, touched } : null;
+    case 'fader_move':
+      return intInRange(fader, 0, MASTER_FADER) && intInRange(position, 0, FADER_MAX)
+        ? { type, fader, position } : null;
+    case 'button': {
+      if (!isRecord(button)) return null;
+      const { kind, strip } = button;
+      if (oneOf(kind, navigationButtons)) return { type, button: { kind } };
+      if (oneOf(kind, stripButtons) && intInRange(strip, 0, STRIP_COUNT - 1)) {
+        return { type, button: { kind, strip } };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function parseServerEvent(text: string): ServerEvent | null {
+  const event = parseWire(text);
+  if (!event) return null;
+  if (event.type === 'snapshot' && isSnapshot(event.snapshot)) {
+    return { type: 'snapshot', snapshot: event.snapshot };
+  }
+  if (event.type === 'error' && typeof event.message === 'string') {
+    return { type: 'error', message: event.message };
+  }
+  return null;
+}
+
+function parseWire(text: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isRecord(value) && value.v === version.v ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSnapshot(value: unknown): value is MixerSnapshot {
+  if (!isRecord(value)) return false;
+  const { strips, master, mode, navigation } = value;
+  return (mode === 'demo' || mode === 'live') && isFader(master)
+    && Array.isArray(strips) && strips.length === STRIP_COUNT && strips.every(isStrip)
+    && isRecord(navigation) && navigationButtons.every(key => isLed(navigation[key]));
+}
+
+function isStrip(value: unknown): value is StripSnapshot {
+  return isRecord(value) && isCellLine(value.scribble_top) && isCellLine(value.scribble_bottom)
+    && isFader(value.fader) && stripButtons.every(key => isLed(value[key]));
+}
+
+function isCellLine(value: unknown): boolean {
+  return typeof value === 'string' && value.length === 7 && /^[ -~]{7}$/.test(value);
+}
+
+function isFader(value: unknown): value is FaderSnapshot {
+  return isRecord(value) && intInRange(value.position, 0, FADER_MAX)
+    && (value.db_tenths === null || intInRange(value.db_tenths, -32768, 32767));
+}
+
+function isLed(value: unknown): value is LedState {
+  return value === 'off' || value === 'flash' || value === 'on';
+}
+
+function intInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function oneOf<T extends string>(value: unknown, options: readonly T[]): value is T {
+  return options.some(option => value === option);
+}

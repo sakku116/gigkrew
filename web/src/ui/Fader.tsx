@@ -1,0 +1,105 @@
+import type { JSX } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
+import { FADER_MAX } from '../protocol';
+import type { FaderSnapshot, RigCommand } from '../protocol';
+
+interface Props {
+  fader: number;
+  label: string;
+  level?: FaderSnapshot;
+  disabled: boolean;
+  send(command: RigCommand): void;
+}
+
+type Pointer = JSX.TargetedPointerEvent<HTMLInputElement>;
+
+export function Fader({ fader, label, level, disabled, send }: Props) {
+  const gesture = useRef<{ id: number; offset: number } | null>(null);
+  const travel = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const position = level?.position ?? 0;
+  const db = !level ? '--' : level.db_tenths === null ? '\u2212\u221e'
+    : `${level.db_tenths > 0 ? '+' : ''}${(level.db_tenths / 10).toFixed(1)}`;
+  const percent = position / FADER_MAX * 100;
+
+  useEffect(() => {
+    if (!disabled || !gesture.current) return;
+    const { id } = gesture.current;
+    gesture.current = null;
+    if (input.current?.hasPointerCapture(id)) input.current.releasePointerCapture(id);
+  }, [disabled]);
+
+  function move(next: number) {
+    send({ type: 'fader_move', fader, position: Math.round(Math.max(0, Math.min(FADER_MAX, next))) });
+  }
+
+  function onPointerDown(event: Pointer) {
+    if (disabled || event.button !== 0 || gesture.current || !travel.current) return;
+    const bounds = travel.current.getBoundingClientRect();
+    const offset = event.clientY - (bounds.bottom - bounds.height * position / FADER_MAX);
+    event.preventDefault();
+    const element = event.currentTarget;
+    element.focus({ preventScroll: true });
+    element.setPointerCapture(event.pointerId);
+    gesture.current = { id: event.pointerId, offset: Math.abs(offset) <= 16 ? offset : 0 };
+    send({ type: 'fader_touch', fader, touched: true });
+    if (Math.abs(offset) > 16) onPointerMove(event);
+  }
+
+  function onPointerMove(event: Pointer) {
+    const active = gesture.current;
+    if (!active || active.id !== event.pointerId || !travel.current) return;
+    const bounds = travel.current.getBoundingClientRect();
+    if (bounds.height > 0) move((bounds.bottom + active.offset - event.clientY) / bounds.height * FADER_MAX);
+  }
+
+  function finish(event: Pointer) {
+    if (gesture.current?.id !== event.pointerId) return;
+    gesture.current = null;
+    send({ type: 'fader_touch', fader, touched: false });
+  }
+
+  function onKeyDown(event: JSX.TargetedKeyboardEvent<HTMLInputElement>) {
+    const delta = { ArrowUp: 164, ArrowRight: 164, ArrowDown: -164, ArrowLeft: -164,
+      PageUp: 1638, PageDown: -1638 }[event.key];
+    if (typeof delta !== 'number') return;
+    event.preventDefault();
+    move(position + delta);
+  }
+
+  return (
+    <div class="fader">
+      <div class="fader-control">
+        <div class="fader-travel" ref={travel} aria-hidden="true" style={{ '--level': `${percent}%` }}>
+          <div class="fader-slot" />
+          <div class="fader-ticks" />
+          <div class="fader-unity" />
+          <div class="fader-cap" />
+        </div>
+        <input
+          ref={input}
+          type="range"
+          min={0}
+          max={FADER_MAX}
+          value={position}
+          disabled={disabled}
+          aria-label={label}
+          aria-valuetext={`${db} dB`}
+          aria-orientation="vertical"
+          onKeyDown={onKeyDown}
+          onInput={event => {
+            if (!gesture.current) move(event.currentTarget.valueAsNumber);
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+          onLostPointerCapture={finish}
+        />
+      </div>
+      <div class="fader-readout" aria-hidden="true">
+        {db}<span> dB</span>
+      </div>
+    </div>
+  );
+}

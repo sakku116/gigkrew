@@ -1,0 +1,10 @@
+{
+  "id": "/",
+  "name": "GigKrew Mixer Surface",
+  "short_name": "GigKrew",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111619",
+  "theme_color": "#111619",
+  "icons": [{ "src": "/gigkrew.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

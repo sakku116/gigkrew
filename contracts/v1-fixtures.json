@@ -1,0 +1,37 @@
+{
+  "commands": [
+    {"v":"v1","type":"fader_touch","fader":0,"touched":true},
+    {"v":"v1","type":"fader_touch","fader":8,"touched":false},
+    {"v":"v1","type":"fader_move","fader":8,"position":16383},
+    {"v":"v1","type":"button","button":{"kind":"rec","strip":0}},
+    {"v":"v1","type":"button","button":{"kind":"solo","strip":1}},
+    {"v":"v1","type":"button","button":{"kind":"mute","strip":2}},
+    {"v":"v1","type":"button","button":{"kind":"select","strip":7}},
+    {"v":"v1","type":"button","button":{"kind":"bank_left"}},
+    {"v":"v1","type":"button","button":{"kind":"bank_right"}},
+    {"v":"v1","type":"button","button":{"kind":"channel_left"}},
+    {"v":"v1","type":"button","button":{"kind":"channel_right"}}
+  ],
+  "events": [
+    {
+      "v":"v1",
+      "type":"snapshot",
+      "snapshot":{
+        "mode":"demo",
+        "strips":[
+          {"scribble_top":"Kick   ","scribble_bottom":"DRUMS  ","fader":{"position":12287,"db_tenths":0},"rec":"off","solo":"off","mute":"off","select":"on"},
+          {"scribble_top":"Snare  ","scribble_bottom":"DRUMS  ","fader":{"position":0,"db_tenths":null},"rec":"on","solo":"off","mute":"on","select":"off"},
+          {"scribble_top":"OH     ","scribble_bottom":"DRUMS  ","fader":{"position":16383,"db_tenths":100},"rec":"flash","solo":"on","mute":"off","select":"off"},
+          {"scribble_top":"Bass   ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"flash","mute":"off","select":"off"},
+          {"scribble_top":"Gtr L  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"Gtr R  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"Keys   ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"}
+        ],
+        "master":{"position":12287,"db_tenths":0},
+        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"}
+      }
+    },
+    {"v":"v1","type":"error","message":"Expected a v1 Rig Command"}
+  ]
+}
