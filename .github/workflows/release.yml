@@ -184,15 +184,42 @@ jobs:
           if command -v ruby >/dev/null; then ruby -c release/gigkrew.rb; fi
       - name: Create or update draft release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Mobile REAPER remote and live mixing companion for bands.
+
+          ## Quick install
+
+          **Windows (PowerShell):**
+          \`\`\`powershell
+          irm https://raw.githubusercontent.com/$REPO/main/scripts/install.ps1 | iex
+          \`\`\`
+
+          **macOS (Apple Silicon) and Linux (x86_64):**
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh
+          \`\`\`
+
+          Or download the archive for your platform below and extract \`gigkrew\`.
+
+          ## One-time REAPER setup
+
+          1. Open **Preferences -> Control/OSC/web -> Add -> Web browser interface** (port \`8080\`).
+          2. Launch **GigKrew** from the Start Menu (or run \`gigkrew\`) and click **Install FX Helper** if prompted.
+          3. Restart REAPER once, then scan the QR code from a phone on the same Wi-Fi network.
+
+          All archives are verified against \`SHA256SUMS.txt\`.
+          EOF
           if gh release view "$TAG" --json isDraft -q .isDraft > "$RUNNER_TEMP/is-draft"; then
             if [ "$(<"$RUNNER_TEMP/is-draft")" != true ]; then
               echo 'Refusing to modify an already published release' >&2
               exit 1
             fi
           else
-            gh release create "$TAG" --draft --title "GigKrew $TAG" --generate-notes
+            gh release create "$TAG" --draft --title "GigKrew $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes
           fi
           gh release upload "$TAG" release/gigkrew-*.zip release/gigkrew-*.tar.gz release/SHA256SUMS.txt release/gigkrew.json release/gigkrew.rb --clobber
 

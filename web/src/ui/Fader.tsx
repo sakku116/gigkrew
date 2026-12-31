@@ -12,11 +12,12 @@ interface Props {
   send(command: RigCommand): void;
 }
 
-type Pointer = JSX.TargetedPointerEvent<HTMLInputElement>;
+type Pointer = JSX.TargetedPointerEvent<HTMLDivElement>;
 
 export function Fader({ fader, label, level, valueText, disabled, send }: Props) {
   const gesture = useRef<{ id: number; offset: number } | null>(null);
   const travel = useRef<HTMLDivElement>(null);
+  const cap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(false);
   const position = level?.position ?? 0;
@@ -30,7 +31,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
     gesture.current = null;
     setActive(false);
     send({ type: 'fader_touch', fader, touched: false });
-    if (input.current?.hasPointerCapture(id)) input.current.releasePointerCapture(id);
+    if (cap.current?.hasPointerCapture(id)) cap.current.releasePointerCapture(id);
   }, [disabled]);
   useEffect(() => () => {
     if (gesture.current) send({ type: 'fader_touch', fader, touched: false });
@@ -45,13 +46,12 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
     const bounds = travel.current.getBoundingClientRect();
     const offset = event.clientY - (bounds.bottom - bounds.height * position / FADER_MAX);
     event.preventDefault();
-    const element = event.currentTarget;
-    element.focus({ preventScroll: true });
-    element.setPointerCapture(event.pointerId);
-    gesture.current = { id: event.pointerId, offset: Math.abs(offset) <= 16 ? offset : 0 };
+    event.stopPropagation();
+    input.current?.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = { id: event.pointerId, offset };
     setActive(true);
     send({ type: 'fader_touch', fader, touched: true });
-    if (Math.abs(offset) > 16) onPointerMove(event);
   }
 
   function onPointerMove(event: Pointer) {
@@ -79,11 +79,21 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
   return (
     <div class="fader">
       <div class="fader-control" data-active={active}>
-        <div class="fader-travel" ref={travel} aria-hidden="true" style={{ '--level': `${percent}%` }}>
-          <div class="fader-slot" />
-          <div class="fader-ticks" />
-          {valueText === undefined && <div class="fader-unity" />}
-          <div class="fader-cap" />
+        <div class="fader-travel" ref={travel} style={{ '--level': `${percent}%` }}>
+          <div class="fader-slot" aria-hidden="true" />
+          <div class="fader-ticks" aria-hidden="true" />
+          {valueText === undefined && <div class="fader-unity" aria-hidden="true" />}
+          <div
+            ref={cap}
+            class="fader-cap"
+            data-disabled={disabled}
+            aria-hidden="true"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={finish}
+            onPointerCancel={finish}
+            onLostPointerCapture={finish}
+          />
         </div>
         <input
           ref={input}
@@ -96,14 +106,7 @@ export function Fader({ fader, label, level, valueText, disabled, send }: Props)
           aria-valuetext={valueText ?? `${db} dB`}
           aria-orientation="vertical"
           onKeyDown={onKeyDown}
-          onInput={event => {
-            if (!gesture.current) move(event.currentTarget.valueAsNumber);
-          }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={finish}
-          onPointerCancel={finish}
-          onLostPointerCapture={finish}
+          onInput={() => {}}
         />
       </div>
       <div class="fader-readout" data-active={active} aria-hidden="true">

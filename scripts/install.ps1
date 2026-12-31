@@ -3,7 +3,8 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'GigKrew\bin'),
     [string]$Repo = 'sakku116/gigkrew',
     [string]$ReleaseBase = '',
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$NoShortcut
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,8 +97,29 @@ try {
         }
     }
 
+    if (-not $NoShortcut -and -not $ReleaseBase) {
+        try {
+            $programsDir = [Environment]::GetFolderPath('Programs')
+            if ($programsDir) {
+                $shortcutPath = Join-Path $programsDir 'GigKrew.lnk'
+                $ws = New-Object -ComObject WScript.Shell
+                $shortcut = $ws.CreateShortcut($shortcutPath)
+                $shortcut.TargetPath = $exeTarget
+                $shortcut.WorkingDirectory = $InstallDir
+                $shortcut.Description = 'GigKrew: Mobile REAPER remote and live mixing companion'
+                $shortcut.Save()
+                Write-Host "Created Start Menu shortcut: GigKrew"
+            }
+        } catch {
+            Write-Warning "Could not create Start Menu shortcut: $($_.Exception.Message)"
+        }
+    }
+
     Write-Host "Installed gigkrew $tag to $exeTarget"
-    Write-Host "Note: live DAW control on Windows needs a virtual MIDI loopback pair (and DrivenByMoss if using REAPER). Run 'gigkrew setup' to check or install dependencies, or 'gigkrew --demo' to try without a DAW."
+    Write-Host "Next steps for REAPER Native:"
+    Write-Host "  1. Enable Preferences -> Control/OSC/web -> Add -> Web browser interface (port 8080)."
+    Write-Host "  2. Launch GigKrew from the Start Menu (or run 'gigkrew') and click Install FX Helper if prompted."
+    Write-Host "  3. Restart REAPER once, then scan the QR code from your phone."
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

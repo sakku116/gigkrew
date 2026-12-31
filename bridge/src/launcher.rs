@@ -22,12 +22,129 @@ use tray_icon::{
 
 const BG: Color32 = Color32::from_rgb(12, 15, 20);
 const CARD: Color32 = Color32::from_rgb(21, 27, 35);
+const INPUT_BG: Color32 = Color32::from_rgb(15, 20, 26);
 const BUTTON: Color32 = Color32::from_rgb(29, 37, 48);
-const BORDER: Color32 = Color32::from_rgb(36, 46, 59);
+const BUTTON_HOVER: Color32 = Color32::from_rgb(39, 50, 65);
+const BORDER: Color32 = Color32::from_rgb(38, 49, 63);
+const TEXT: Color32 = Color32::from_rgb(232, 237, 243);
+const MUTED: Color32 = Color32::from_rgb(139, 152, 168);
 const ACCENT: Color32 = Color32::from_rgb(205, 246, 128);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(219, 250, 156);
 const GREEN: Color32 = Color32::from_rgb(115, 224, 129);
+const GREEN_BG: Color32 = Color32::from_rgb(20, 40, 28);
 const AMBER: Color32 = Color32::from_rgb(245, 184, 81);
+const AMBER_BG: Color32 = Color32::from_rgb(44, 34, 18);
 const RED: Color32 = Color32::from_rgb(242, 109, 100);
+const RED_BG: Color32 = Color32::from_rgb(46, 22, 22);
+
+fn display_url(ip: &str, port: u16) -> String {
+    format!("http://{ip}:{port}")
+}
+
+fn spaced_pin(pin: &str) -> String {
+    pin.chars()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.dark_mode = true;
+    visuals.override_text_color = Some(TEXT);
+    visuals.panel_fill = BG;
+    visuals.window_fill = CARD;
+    visuals.extreme_bg_color = INPUT_BG;
+    visuals.faint_bg_color = INPUT_BG;
+    visuals.code_bg_color = INPUT_BG;
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, BORDER);
+    visuals.window_corner_radius = egui::CornerRadius::same(10);
+    visuals.selection.bg_fill = Color32::from_rgb(56, 74, 36);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT);
+    visuals.widgets.noninteractive.bg_fill = CARD;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.inactive.bg_fill = BUTTON;
+    visuals.widgets.inactive.weak_bg_fill = BUTTON;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(7);
+    visuals.widgets.hovered.bg_fill = BUTTON_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = BUTTON_HOVER;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, MUTED);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(7);
+    visuals.widgets.active.bg_fill = BUTTON_HOVER;
+    visuals.widgets.active.weak_bg_fill = BUTTON_HOVER;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ACCENT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(7);
+    visuals.widgets.open.bg_fill = BUTTON_HOVER;
+    visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.open.corner_radius = egui::CornerRadius::same(7);
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
+    let mut style = (*ctx.style()).clone();
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.interact_size.y = 30.0;
+    ctx.set_style(style);
+}
+
+fn card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(egui::Stroke::new(1.0_f32, BORDER))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+fn status_dot(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+fn pill(ui: &mut egui::Ui, bg: Color32, fg: Color32, dot: Option<Color32>, text: &str) {
+    egui::Frame::new()
+        .fill(bg)
+        .corner_radius(egui::CornerRadius::same(99))
+        .inner_margin(egui::Margin::symmetric(9, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if let Some(color) = dot {
+                    status_dot(ui, color);
+                }
+                ui.label(RichText::new(text).size(11.5).strong().color(fg));
+            });
+        });
+}
+
+fn accent_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2, enabled: bool) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).strong().size(12.5).color(BG))
+        .fill(if enabled { ACCENT } else { BUTTON })
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(egui::CornerRadius::same(7))
+        .min_size(size);
+    let resp = ui.add_enabled(enabled, btn);
+    if enabled && resp.hovered() {
+        ui.painter()
+            .rect_filled(resp.rect, egui::CornerRadius::same(7), ACCENT_HOVER);
+        ui.painter().text(
+            resp.rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(12.5),
+            BG,
+        );
+    }
+    resp
+}
 
 enum Command {
     Start,
@@ -350,6 +467,7 @@ enum UpdateMessage {
 struct Launcher {
     port: u16,
     pin: String,
+    short_url: String,
     url: String,
     local_url: String,
     qr: egui::TextureHandle,
@@ -375,14 +493,7 @@ struct Launcher {
 impl Launcher {
     fn new(cc: &eframe::CreationContext<'_>, port: u16, gate: AccessGate) -> Result<Self, String> {
         let ctx = &cc.egui_ctx;
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = BG;
-        visuals.window_fill = CARD;
-        visuals.widgets.noninteractive.bg_fill = CARD;
-        visuals.widgets.inactive.bg_fill = BUTTON;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
-        visuals.widgets.hovered.bg_fill = BORDER;
-        ctx.set_visuals(visuals);
+        apply_theme(ctx);
         let ip = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
             .and_then(|s| {
                 s.connect("8.8.8.8:80")?;
@@ -391,7 +502,8 @@ impl Launcher {
             .ok()
             .map(|a| a.ip().to_string())
             .unwrap_or_else(|| "localhost".into());
-        let url = format!("http://{ip}:{port}/?token={}", gate.pairing_token());
+        let short_url = display_url(&ip, port);
+        let url = format!("{short_url}/?token={}", gate.pairing_token());
         let local_url = format!("http://127.0.0.1:{port}/?token={}", gate.pairing_token());
         let pin = gate.pairing_pin().unwrap_or_default().to_string();
         let qr = ctx.load_texture(
@@ -426,6 +538,7 @@ impl Launcher {
         Ok(Self {
             port,
             pin,
+            short_url,
             url,
             local_url,
             qr,
@@ -543,184 +656,387 @@ impl eframe::App for Launcher {
         } else {
             0
         };
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(" GK ")
-                            .strong()
-                            .color(BG)
-                            .background_color(ACCENT)
-                            .size(20.0),
-                    );
-                    ui.label(RichText::new("GigKrew").strong().size(22.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.colored_label(
-                            if running { GREEN } else { AMBER },
-                            if running {
-                                format!("Running :{}", self.port)
-                            } else {
-                                "Stopped".into()
-                            },
-                        );
-                    });
-                });
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).fill(CARD).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width() - 20.0);
-                    ui.vertical_centered(|ui| {
-                        ui.add(
-                            egui::Image::new(&self.qr).fit_to_exact_size(egui::vec2(150.0, 150.0)),
-                        );
-                        ui.label(
-                            RichText::new(format!("PIN: {}", self.pin))
-                                .strong()
-                                .size(23.0),
-                        );
-                        ui.label(&self.url);
+        let panel_frame = egui::Frame::new()
+            .fill(BG)
+            .inner_margin(egui::Margin::symmetric(16, 14));
+        egui::CentralPanel::default()
+            .frame(panel_frame)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if ui
-                                .button(
-                                    if self
-                                        .copied
-                                        .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
-                                    {
-                                        "Copied!"
+                            egui::Frame::new()
+                                .fill(ACCENT)
+                                .corner_radius(egui::CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("GK").strong().color(BG).size(15.0));
+                                });
+                            ui.add_space(2.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.label(RichText::new("GigKrew").strong().color(TEXT).size(18.0));
+                                ui.label(
+                                    RichText::new("REAPER live mixer")
+                                        .color(MUTED)
+                                        .size(11.0),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if running {
+                                        pill(
+                                            ui,
+                                            GREEN_BG,
+                                            GREEN,
+                                            Some(GREEN),
+                                            &format!("Live :{}" , self.port),
+                                        );
                                     } else {
-                                        "Copy URL"
-                                    },
-                                )
-                                .clicked()
-                            {
-                                ctx.copy_text(self.url.clone());
-                                self.copied = Some(Instant::now());
-                            }
-                            if ui.button("Open Browser").clicked() {
-                                self.browser();
-                            }
-                        });
-                    });
-                });
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).fill(CARD).show(ui, |ui| {
-                    ui.label(RichText::new("REAPER").strong());
-                    if let Some(t) = telemetry.as_ref().filter(|t| t.reaper_connected) {
-                        ui.colored_label(GREEN, format!("● Connected - {} tracks", t.track_count));
-                        ui.colored_label(
-                            if t.fx_bridge_ready { GREEN } else { AMBER },
-                            if t.fx_bridge_ready {
-                                "FX Ready"
-                            } else {
-                                "FX Helper Needed"
-                            },
-                        );
-                    } else {
-                        ui.colored_label(AMBER, "● Waiting for REAPER...");
-                        ui.small("Preferences -> Control/OSC/web -> Web browser interface");
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Port:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.reaper_port).desired_width(58.0),
-                        );
-                        if ui.button("Reconnect").clicked() {
-                            match self.reaper_port.parse::<u16>().ok().filter(|p| *p != 0) {
-                                Some(port) => match save_reaper_port(port) {
-                                    Ok(()) => {
-                                        let _ = self.commands.send(Command::Connect(port));
+                                        pill(ui, AMBER_BG, AMBER, Some(AMBER), "Stopped");
                                     }
-                                    Err(error) => self.helper_message = error,
                                 },
-                                None => self.helper_message = "Enter a port from 1 to 65535".into(),
+                            );
+                        });
+                        ui.add_space(12.0);
+
+                        card(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                egui::Frame::new()
+                                    .fill(Color32::WHITE)
+                                    .corner_radius(egui::CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::same(6))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Image::new(&self.qr)
+                                                .fit_to_exact_size(egui::vec2(172.0, 172.0)),
+                                        );
+                                    });
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("PAIRING PIN")
+                                        .size(10.5)
+                                        .strong()
+                                        .color(MUTED),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(spaced_pin(&self.pin))
+                                        .monospace()
+                                        .strong()
+                                        .color(TEXT)
+                                        .size(28.0),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(&self.short_url)
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(MUTED),
+                                )
+                                .on_hover_text(&self.url);
+                                ui.add_space(10.0);
+                                let gap = 8.0;
+                                let btn_w = ((ui.available_width() - gap) * 0.5).max(110.0);
+                                let btn_size = egui::vec2(btn_w, 34.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    let copied = self
+                                        .copied
+                                        .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+                                    let copy_label = if copied { "Copied!" } else { "Copy URL" };
+                                    let copy_btn = egui::Button::new(
+                                        RichText::new(copy_label)
+                                            .size(12.5)
+                                            .strong()
+                                            .color(if copied { GREEN } else { TEXT }),
+                                    )
+                                    .fill(if copied { GREEN_BG } else { BUTTON })
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        if copied { GREEN } else { BORDER },
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(7))
+                                    .min_size(btn_size);
+                                    if ui.add(copy_btn).clicked() {
+                                        ctx.copy_text(self.url.clone());
+                                        self.copied = Some(Instant::now());
+                                    }
+                                    if accent_button(ui, "Open Browser", btn_size, true).clicked() {
+                                        self.browser();
+                                    }
+                                });
+                            });
+                        });
+                        ui.add_space(10.0);
+
+                        card(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("REAPER").strong().color(TEXT).size(13.5));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(t) =
+                                            telemetry.as_ref().filter(|t| t.reaper_connected)
+                                        {
+                                            pill(
+                                                ui,
+                                                GREEN_BG,
+                                                GREEN,
+                                                Some(GREEN),
+                                                &format!("{} tracks", t.track_count),
+                                            );
+                                        } else {
+                                            pill(ui, AMBER_BG, AMBER, Some(AMBER), "Waiting");
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            if let Some(t) = telemetry.as_ref().filter(|t| t.reaper_connected) {
+                                ui.horizontal(|ui| {
+                                    status_dot(ui, if t.fx_bridge_ready { GREEN } else { AMBER });
+                                    ui.label(
+                                        RichText::new(if t.fx_bridge_ready {
+                                            "FX Helper ready"
+                                        } else {
+                                            "FX Helper not active (restart REAPER after install)"
+                                        })
+                                        .size(11.5)
+                                        .color(if t.fx_bridge_ready { GREEN } else { AMBER }),
+                                    );
+                                });
+                            } else {
+                                ui.label(
+                                    RichText::new(
+                                        "Enable Preferences -> Control/OSC/web -> Web browser interface",
+                                    )
+                                    .size(11.0)
+                                    .color(MUTED),
+                                );
                             }
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Web port").size(12.0).color(MUTED));
+                                let input = egui::TextEdit::singleline(&mut self.reaper_port)
+                                    .desired_width(64.0)
+                                    .horizontal_align(egui::Align::Center)
+                                    .margin(egui::Margin::symmetric(6, 5))
+                                    .font(egui::FontId::monospace(12.5))
+                                    .text_color(TEXT);
+                                ui.add(input);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let reconnect_btn = egui::Button::new(
+                                            RichText::new("Reconnect").size(12.0).color(TEXT),
+                                        )
+                                        .fill(BUTTON)
+                                        .stroke(egui::Stroke::new(1.0_f32, BORDER))
+                                        .corner_radius(egui::CornerRadius::same(7))
+                                        .min_size(egui::vec2(88.0, 28.0));
+                                        if ui.add(reconnect_btn).clicked() {
+                                            match self
+                                                .reaper_port
+                                                .parse::<u16>()
+                                                .ok()
+                                                .filter(|p| *p != 0)
+                                            {
+                                                Some(port) => match save_reaper_port(port) {
+                                                    Ok(()) => {
+                                                        self.helper_message.clear();
+                                                        let _ = self
+                                                            .commands
+                                                            .send(Command::Connect(port));
+                                                    }
+                                                    Err(error) => self.helper_message = error,
+                                                },
+                                                None => {
+                                                    self.helper_message =
+                                                        "Enter a port from 1 to 65535".into()
+                                                }
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                            if self.helper_available {
+                                ui.add_space(4.0);
+                                let fx_btn = egui::Button::new(
+                                    RichText::new("Install FX Helper")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(AMBER),
+                                )
+                                .fill(AMBER_BG)
+                                .stroke(egui::Stroke::new(1.0_f32, AMBER))
+                                .corner_radius(egui::CornerRadius::same(7));
+                                if ui.add(fx_btn).clicked() {
+                                    let result = setup::default_reaper_plugins_dir()
+                                        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                                        .ok_or_else(|| {
+                                            "REAPER resource directory unavailable".to_string()
+                                        })
+                                        .and_then(|p| setup::install_reaper_fx_helper(&p));
+                                    match result {
+                                        Ok(_) => {
+                                            self.helper_available = false;
+                                            self.helper_message =
+                                                "Installed! Restart REAPER once.".into();
+                                        }
+                                        Err(error) => self.helper_message = error,
+                                    }
+                                }
+                            }
+                            if !self.helper_message.is_empty() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(&self.helper_message).size(11.5).color(AMBER),
+                                );
+                            }
+                        });
+                        ui.add_space(10.0);
+
+                        card(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                status_dot(ui, if clients > 0 { GREEN } else { MUTED });
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{clients} {}",
+                                        if clients == 1 {
+                                            "phone connected"
+                                        } else {
+                                            "phones connected"
+                                        }
+                                    ))
+                                    .size(12.5)
+                                    .color(if clients > 0 { TEXT } else { MUTED }),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let label = if running {
+                                            "Stop Server"
+                                        } else {
+                                            "Start Server"
+                                        };
+                                        let (bg, fg, stroke) = if running {
+                                            (RED_BG, RED, RED)
+                                        } else {
+                                            (GREEN_BG, GREEN, GREEN)
+                                        };
+                                        let server_btn = egui::Button::new(
+                                            RichText::new(label).size(12.0).strong().color(fg),
+                                        )
+                                        .fill(bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, stroke))
+                                        .corner_radius(egui::CornerRadius::same(7))
+                                        .min_size(egui::vec2(96.0, 28.0));
+                                        if ui.add(server_btn).clicked() {
+                                            let _ = self.commands.send(if running {
+                                                Command::Stop
+                                            } else {
+                                                Command::Start
+                                            });
+                                        }
+                                    },
+                                );
+                            });
+                            if let Some(error) = error {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(error).size(11.5).color(RED));
+                            }
+                        });
+                        ui.add_space(10.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(MUTED),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.updated {
+                                        let quit_btn = egui::Button::new(
+                                            RichText::new("Restart / Quit")
+                                                .size(11.5)
+                                                .color(TEXT),
+                                        )
+                                        .fill(BUTTON)
+                                        .stroke(egui::Stroke::new(1.0_f32, BORDER))
+                                        .corner_radius(egui::CornerRadius::same(6));
+                                        if ui.add(quit_btn).clicked() {
+                                            self.quit(ctx);
+                                        }
+                                    }
+                                    if self.update_available
+                                        && accent_button(
+                                            ui,
+                                            "Update Now",
+                                            egui::vec2(94.0, 26.0),
+                                            !self.update_busy,
+                                        )
+                                        .clicked()
+                                    {
+                                        self.update_busy = true;
+                                        self.update_message = "Updating...".into();
+                                        let tx = self.update_tx.clone();
+                                        let ctx = ctx.clone();
+                                        std::thread::spawn(move || {
+                                            let _ = tx.send(UpdateMessage::Applied(
+                                                updater::apply_update_default(None),
+                                            ));
+                                            ctx.request_repaint();
+                                        });
+                                    }
+                                    let check_btn = egui::Button::new(
+                                        RichText::new("Check Update").size(11.5).color(TEXT),
+                                    )
+                                    .fill(BUTTON)
+                                    .stroke(egui::Stroke::new(1.0_f32, BORDER))
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .min_size(egui::vec2(96.0, 26.0));
+                                    if ui.add_enabled(!self.update_busy, check_btn).clicked() {
+                                        self.update_busy = true;
+                                        self.update_available = false;
+                                        self.update_message = "Checking...".into();
+                                        let tx = self.update_tx.clone();
+                                        let ctx = ctx.clone();
+                                        std::thread::spawn(move || {
+                                            let _ = tx.send(UpdateMessage::Checked(
+                                                updater::check_update_default(),
+                                            ));
+                                            ctx.request_repaint();
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                        if self.update_available && clients > 0 {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Warning: {clients} device(s) connected. Update after soundcheck."
+                                ))
+                                .size(11.0)
+                                .color(AMBER),
+                            );
+                        }
+                        if !self.update_message.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(&self.update_message)
+                                    .size(11.0)
+                                    .color(MUTED),
+                            );
                         }
                     });
-                    if self.helper_available && ui.button("Install FX Helper").clicked() {
-                        let result = setup::default_reaper_plugins_dir()
-                            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                            .ok_or_else(|| "REAPER resource directory unavailable".to_string())
-                            .and_then(|p| setup::install_reaper_fx_helper(&p));
-                        match result {
-                            Ok(_) => {
-                                self.helper_available = false;
-                                self.helper_message = "Installed! Restart REAPER once.".into();
-                            }
-                            Err(error) => self.helper_message = error,
-                        }
-                    }
-                    if !self.helper_message.is_empty() {
-                        ui.label(&self.helper_message);
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{clients} {}",
-                        if clients == 1 { "device" } else { "devices" }
-                    ));
-                    if ui
-                        .button(if running {
-                            "Stop Server"
-                        } else {
-                            "Start Server"
-                        })
-                        .clicked()
-                    {
-                        let _ = self.commands.send(if running {
-                            Command::Stop
-                        } else {
-                            Command::Start
-                        });
-                    }
-                });
-                if let Some(error) = error {
-                    ui.colored_label(RED, error);
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
-                    if ui
-                        .add_enabled(!self.update_busy, egui::Button::new("Check Update"))
-                        .clicked()
-                    {
-                        self.update_busy = true;
-                        self.update_available = false;
-                        self.update_message = "Checking...".into();
-                        let tx = self.update_tx.clone();
-                        let ctx = ctx.clone();
-                        std::thread::spawn(move || {
-                            let _ =
-                                tx.send(UpdateMessage::Checked(updater::check_update_default()));
-                            ctx.request_repaint();
-                        });
-                    }
-                    if self.update_available
-                        && ui
-                            .add_enabled(!self.update_busy, egui::Button::new("Update Now"))
-                            .clicked()
-                    {
-                        self.update_busy = true;
-                        self.update_message = "Updating...".into();
-                        let tx = self.update_tx.clone();
-                        let ctx = ctx.clone();
-                        std::thread::spawn(move || {
-                            let _ = tx
-                                .send(UpdateMessage::Applied(updater::apply_update_default(None)));
-                            ctx.request_repaint();
-                        });
-                    }
-                    if self.updated && ui.button("Quit").clicked() {
-                        self.quit(ctx);
-                    }
-                });
-                if self.update_available && clients > 0 {
-                    ui.colored_label(AMBER, format!("{clients} device(s) connected"));
-                }
-                if !self.update_message.is_empty() {
-                    ui.label(&self.update_message);
-                }
             });
-        });
     }
 }
 
@@ -731,8 +1047,13 @@ pub fn run_launcher(port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let gate = AccessGate::enabled(None)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([380.0, 590.0])
-            .with_min_inner_size([320.0, 400.0]),
+            .with_inner_size([404.0, 595.0])
+            .with_min_inner_size([360.0, 540.0])
+            .with_icon(Arc::new(egui::IconData {
+                rgba: tray_pixels(),
+                width: 32,
+                height: 32,
+            })),
         ..Default::default()
     };
     eframe::run_native(
@@ -766,5 +1087,10 @@ mod tests {
     #[test]
     fn tray_icon_is_rgba() {
         assert_eq!(tray_pixels().len(), 32 * 32 * 4);
+    }
+    #[test]
+    fn display_formatting_hides_token_and_spaces_pin() {
+        assert_eq!(display_url("192.0.2.10", 8787), "http://192.0.2.10:8787");
+        assert_eq!(spaced_pin("4147"), "4 1 4 7");
     }
 }

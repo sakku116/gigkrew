@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "description": "Universal mobile DAW remote and live mixing companion",
+  "description": "Mobile REAPER remote and live mixing companion for bands.",
   "homepage": "https://github.com/sakku116/gigkrew",
   "architecture": {
     "64bit": {
@@ -10,6 +10,12 @@
   },
   "bin": [
     "gigkrew.exe"
+  ],
+  "shortcuts": [
+    [
+      "gigkrew.exe",
+      "GigKrew"
+    ]
   ],
   "checkver": {
     "github": "https://github.com/sakku116/gigkrew"

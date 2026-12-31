@@ -100,7 +100,10 @@ chmod 755 "${install_dir}/gigkrew.tmp"
 mv -f "${install_dir}/gigkrew.tmp" "${install_dir}/gigkrew"
 
 echo "Installed gigkrew ${tag} to ${install_dir}/gigkrew"
-echo "Note: live DAW control needs two virtual MIDI ports (and DrivenByMoss if using REAPER). Run 'gigkrew setup' to check or install DAW dependencies, or 'gigkrew --demo' to try without a DAW."
+echo "Next steps for REAPER Native:"
+echo "  1. Enable Preferences -> Control/OSC/web -> Add -> Web browser interface (port 8080)."
+echo "  2. Run 'gigkrew' to open the Desktop Launcher (or 'gigkrew setup --reaper-native' for the FX helper)."
+echo "  3. Restart REAPER once, then scan the QR code from your phone."
 case ":${PATH:-}:" in
   *":${install_dir}:"*) ;;
   *) echo "Add it to your PATH: export PATH=\"${install_dir}:\$PATH\"" ;;

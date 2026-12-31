@@ -46,6 +46,8 @@ export interface RigState {
 type Listener = (state: RigState) => void;
 type ScheduleFrame = (callback: () => void) => void;
 const TOUCH_REFRESH_MS = 1_000;
+const REAPER_SETTLE_MS = 450;
+const REAPER_SETTLE_EPSILON = 0.005;
 
 export interface ConnectionOptions {
   fetch?: typeof fetch;
@@ -64,8 +66,10 @@ export class RigConnection {
   private readonly touched = new Map<number, FaderSnapshot>();
   private readonly reaperVolPending = new Map<number, number>();
   private readonly reaperVolTouched = new Map<number, number>();
+  private readonly reaperVolSettling = new Map<number, { value: number; until: number }>();
   private readonly reaperPanPending = new Map<number, number>();
   private readonly reaperPanTouched = new Map<number, number>();
+  private readonly reaperPanSettling = new Map<number, { value: number; until: number }>();
   private readonly listeners = new Set<Listener>();
   private state: RigState = { status: 'disconnected', snapshot: null, error: null };
   private url = '';
@@ -210,6 +214,7 @@ export class RigConnection {
     if (command.type === 'reaper') {
       const { action } = command;
       if (action.type === 'set_volume' && !action.touch_end) {
+        this.reaperVolSettling.delete(action.track);
         this.reaperVolTouched.set(action.track, action.volume_norm);
         this.reaperVolPending.set(action.track, action.volume_norm);
         this.scheduleFlush();
@@ -217,6 +222,7 @@ export class RigConnection {
         return;
       }
       if (action.type === 'set_pan' && !action.touch_end) {
+        this.reaperPanSettling.delete(action.track);
         this.reaperPanTouched.set(action.track, action.pan);
         this.reaperPanPending.set(action.track, action.pan);
         this.scheduleFlush();
@@ -226,6 +232,7 @@ export class RigConnection {
       if (action.type === 'set_volume' && action.touch_end) {
         this.reaperVolPending.delete(action.track);
         this.reaperVolTouched.delete(action.track);
+        this.reaperVolSettling.set(action.track, { value: action.volume_norm, until: Date.now() + REAPER_SETTLE_MS });
         if (this.state.reaperSnapshot) {
           this.state = {
             ...this.state,
@@ -239,6 +246,7 @@ export class RigConnection {
       } else if (action.type === 'set_pan' && action.touch_end) {
         this.reaperPanPending.delete(action.track);
         this.reaperPanTouched.delete(action.track);
+        this.reaperPanSettling.set(action.track, { value: action.pan, until: Date.now() + REAPER_SETTLE_MS });
         if (this.state.reaperSnapshot) {
           this.state = {
             ...this.state,
@@ -312,13 +320,16 @@ export class RigConnection {
       this.pending.clear();
       this.touched.clear();
       this.syncTouchTimer();
+      this.pruneReaperSettling(event.snapshot);
       this.update({ snapshot: null, reaperSnapshot: event.snapshot, error: null });
       return;
     }
     this.reaperVolPending.clear();
     this.reaperVolTouched.clear();
+    this.reaperVolSettling.clear();
     this.reaperPanPending.clear();
     this.reaperPanTouched.clear();
+    this.reaperPanSettling.clear();
     const snapshot = event.snapshot;
     for (const [fader, held] of this.touched) {
       const level = this.level(snapshot, fader);
@@ -369,12 +380,42 @@ export class RigConnection {
     return { ...snapshot, master, tracks };
   }
 
+  private pruneReaperSettling(snapshot: ReaperSnapshot): void {
+    const now = Date.now();
+    for (const [track, entry] of this.reaperVolSettling) {
+      const incoming = track === 0
+        ? snapshot.master.volume_norm
+        : snapshot.tracks.find(t => t.index === track)?.volume_norm;
+      if (now >= entry.until || incoming === undefined || Math.abs(incoming - entry.value) <= REAPER_SETTLE_EPSILON) {
+        this.reaperVolSettling.delete(track);
+      }
+    }
+    for (const [track, entry] of this.reaperPanSettling) {
+      const incoming = track === 0
+        ? snapshot.master.pan
+        : snapshot.tracks.find(t => t.index === track)?.pan;
+      if (now >= entry.until || incoming === undefined || Math.abs(incoming - entry.value) <= REAPER_SETTLE_EPSILON) {
+        this.reaperPanSettling.delete(track);
+      }
+    }
+  }
+
   private view(): RigState {
     const { snapshot, reaperSnapshot } = this.state;
-    if (reaperSnapshot && (this.reaperVolTouched.size > 0 || this.reaperPanTouched.size > 0)) {
+    if (
+      reaperSnapshot
+      && (this.reaperVolTouched.size > 0 || this.reaperPanTouched.size > 0
+        || this.reaperVolSettling.size > 0 || this.reaperPanSettling.size > 0)
+    ) {
+      const vols = new Map<number, number>();
+      for (const [track, entry] of this.reaperVolSettling) vols.set(track, entry.value);
+      for (const [track, value] of this.reaperVolTouched) vols.set(track, value);
+      const pans = new Map<number, number>();
+      for (const [track, entry] of this.reaperPanSettling) pans.set(track, entry.value);
+      for (const [track, value] of this.reaperPanTouched) pans.set(track, value);
       return {
         ...this.state,
-        reaperSnapshot: this.withReaperOverrides(reaperSnapshot, this.reaperVolTouched, this.reaperPanTouched),
+        reaperSnapshot: this.withReaperOverrides(reaperSnapshot, vols, pans),
       };
     }
     return snapshot && this.touched.size > 0
@@ -447,8 +488,10 @@ export class RigConnection {
     this.pending.clear();
     this.reaperVolPending.clear();
     this.reaperVolTouched.clear();
+    this.reaperVolSettling.clear();
     this.reaperPanPending.clear();
     this.reaperPanTouched.clear();
+    this.reaperPanSettling.clear();
     this.framePending = false;
     this.touched.clear();
     this.syncTouchTimer();

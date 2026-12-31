@@ -279,9 +279,10 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
     return clamp((bounds.bottom + offset - clientY) / bounds.height, 0, 1);
   }
 
-  function onPointerDown(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function onPointerDown(event: JSX.TargetedPointerEvent<HTMLDivElement>) {
     if (disabled || event.button !== 0 || gesture.current || !travelRef.current) return;
     event.preventDefault();
+    event.stopPropagation();
     const now = Date.now();
     if (now - lastTap.current <= DOUBLE_TAP_MS) {
       lastTap.current = 0;
@@ -291,17 +292,15 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
     lastTap.current = now;
     const bounds = travelRef.current.getBoundingClientRect();
     const offset = event.clientY - (bounds.bottom - bounds.height * shownNorm);
-    const effectiveOffset = Math.abs(offset) <= 18 ? offset : 0;
-    const next = Math.abs(offset) > 18 ? normFromEvent(event.clientY, 0) : shownNorm;
     const element = event.currentTarget;
-    element.focus({ preventScroll: true });
+    inputRef.current?.focus({ preventScroll: true });
     element.setPointerCapture(event.pointerId);
-    gesture.current = { id: event.pointerId, offset: effectiveOffset, last: next };
-    setDragNorm(next);
-    onChange(next, false);
+    gesture.current = { id: event.pointerId, offset, last: shownNorm };
+    setDragNorm(shownNorm);
+    onChange(shownNorm, false);
   }
 
-  function onPointerMove(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function onPointerMove(event: JSX.TargetedPointerEvent<HTMLDivElement>) {
     const current = gesture.current;
     if (!current || current.id !== event.pointerId) return;
     const next = normFromEvent(event.clientY, current.offset);
@@ -310,7 +309,7 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
     onChange(next, false);
   }
 
-  function finish(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function finish(event: JSX.TargetedPointerEvent<HTMLDivElement>) {
     const current = gesture.current;
     if (!current || current.id !== event.pointerId) return;
     gesture.current = null;
@@ -334,8 +333,8 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
   return (
     <div class="fader reaper-fader">
       <div class="fader-control reaper-fader-control" data-active={active}>
-        <div class="fader-travel reaper-fader-travel" ref={travelRef} aria-hidden="true" style={{ '--level': `${percent}%` }}>
-          <div class="reaper-db-scale">
+        <div class="fader-travel reaper-fader-travel" ref={travelRef} style={{ '--level': `${percent}%` }}>
+          <div class="reaper-db-scale" aria-hidden="true">
             {DB_TICKS.map(tick => (
               <span
                 key={tick.label}
@@ -347,9 +346,19 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
               </span>
             ))}
           </div>
-          <div class="fader-slot" />
-          <div class="fader-unity reaper-unity" />
-          <div class="fader-cap" />
+          <div class="fader-slot" aria-hidden="true" />
+          <div class="fader-unity reaper-unity" aria-hidden="true" />
+          <div
+            class="fader-cap"
+            data-disabled={disabled}
+            aria-hidden="true"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={finish}
+            onPointerCancel={finish}
+            onLostPointerCapture={finish}
+            onDblClick={snapUnity}
+          />
         </div>
         <input
           ref={inputRef}
@@ -361,17 +370,9 @@ function ReaperFader({ volumeNorm, dbTenths, label, disabled, onChange }: Reaper
           aria-label={label}
           aria-valuetext={dbText}
           aria-orientation="vertical"
-          title="Drag fader; double-tap to snap to 0.0 dB unity"
+          title="Drag the fader cap; double-tap cap to snap to 0.0 dB unity"
           onKeyDown={onKeyDown}
-          onDblClick={snapUnity}
-          onInput={event => {
-            if (!gesture.current) onChange(clamp(event.currentTarget.valueAsNumber / 1000, 0, 1), true);
-          }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={finish}
-          onPointerCancel={finish}
-          onLostPointerCapture={finish}
+          onInput={() => {}}
         />
       </div>
       <button
@@ -422,9 +423,10 @@ function ReaperHorizontalFader({ volumeNorm, dbTenths, label, disabled, onChange
     return clamp((clientX - offset - bounds.left) / bounds.width, 0, 1);
   }
 
-  function onPointerDown(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function onPointerDown(event: JSX.TargetedPointerEvent<HTMLSpanElement>) {
     if (disabled || event.button !== 0 || gesture.current || !travelRef.current) return;
     event.preventDefault();
+    event.stopPropagation();
     const now = Date.now();
     if (now - lastTap.current <= DOUBLE_TAP_MS) {
       lastTap.current = 0;
@@ -434,17 +436,15 @@ function ReaperHorizontalFader({ volumeNorm, dbTenths, label, disabled, onChange
     lastTap.current = now;
     const bounds = travelRef.current.getBoundingClientRect();
     const offset = event.clientX - (bounds.left + bounds.width * shownNorm);
-    const effectiveOffset = Math.abs(offset) <= 18 ? offset : 0;
-    const next = Math.abs(offset) > 18 ? normFromClientX(event.clientX, 0) : shownNorm;
     const element = event.currentTarget;
-    element.focus({ preventScroll: true });
+    inputRef.current?.focus({ preventScroll: true });
     element.setPointerCapture(event.pointerId);
-    gesture.current = { id: event.pointerId, offset: effectiveOffset, last: next };
-    setDragNorm(next);
-    onChange(next, false);
+    gesture.current = { id: event.pointerId, offset, last: shownNorm };
+    setDragNorm(shownNorm);
+    onChange(shownNorm, false);
   }
 
-  function onPointerMove(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function onPointerMove(event: JSX.TargetedPointerEvent<HTMLSpanElement>) {
     const current = gesture.current;
     if (!current || current.id !== event.pointerId) return;
     const next = normFromClientX(event.clientX, current.offset);
@@ -453,7 +453,7 @@ function ReaperHorizontalFader({ volumeNorm, dbTenths, label, disabled, onChange
     onChange(next, false);
   }
 
-  function finish(event: JSX.TargetedPointerEvent<HTMLInputElement>) {
+  function finish(event: JSX.TargetedPointerEvent<HTMLSpanElement>) {
     const current = gesture.current;
     if (!current || current.id !== event.pointerId) return;
     gesture.current = null;
@@ -480,7 +480,18 @@ function ReaperHorizontalFader({ volumeNorm, dbTenths, label, disabled, onChange
         <span class="reaper-hfader-slot" aria-hidden="true" />
         <span class="reaper-hfader-fill" style={{ width: `${shownNorm * 100}%` }} aria-hidden="true" />
         <span class="reaper-hfader-unity" aria-hidden="true" />
-        <span class="reaper-hfader-cap" style={{ left: `${shownNorm * 100}%` }} aria-hidden="true" />
+        <span
+          class="reaper-hfader-cap"
+          data-disabled={disabled}
+          style={{ left: `${shownNorm * 100}%` }}
+          aria-hidden="true"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+          onLostPointerCapture={finish}
+          onDblClick={snapUnity}
+        />
       </div>
       <input
         ref={inputRef}
@@ -491,12 +502,6 @@ function ReaperHorizontalFader({ volumeNorm, dbTenths, label, disabled, onChange
         disabled={disabled}
         aria-label={label}
         aria-valuetext={dbText}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        onDblClick={snapUnity}
         onKeyDown={onKeyDown}
         onInput={() => {}}
       />

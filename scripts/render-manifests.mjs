@@ -25,11 +25,12 @@ export async function renderManifests({ version, repo = 'sakku116/gigkrew', chec
   }
   const homepage = `https://github.com/${repo}`;
   const base = `${homepage}/releases/download/${tag}`;
-  const description = 'Universal mobile DAW remote and live mixing companion';
+  const description = 'Mobile REAPER remote and live mixing companion for bands.';
   const scoop = {
     version, description, homepage,
     architecture: { '64bit': { url: `${base}/${names.windows}`, hash: hashes.windows } },
     bin: ['gigkrew.exe'],
+    shortcuts: [['gigkrew.exe', 'GigKrew']],
     checkver: { github: homepage },
     autoupdate: {
       architecture: { '64bit': { url: `${homepage}/releases/download/v$version/gigkrew-v$version-windows-x86_64.zip` } },

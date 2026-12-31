@@ -557,4 +557,82 @@ describe('TrackInspector UI', () => {
     });
     expect(text(tree)).toContain('25%L');
   });
+
+  it('binds fader drag handlers strictly to the cap box, not the range input line', () => {
+    resetHooks();
+    const tree = renderRoot(ReaperDeck, {
+      snapshot: sampleSnapshot(),
+      disabled: false,
+      locked: false,
+      layout: 'desktop',
+      send: vi.fn(),
+      openInspector: vi.fn(),
+    });
+    const inputs = nodes(tree).filter(n => n.type === 'input' && n.props.type === 'range');
+    const caps = nodes(tree).filter(n => n.props.class === 'fader-cap');
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(caps).toHaveLength(inputs.length);
+    for (const input of inputs) {
+      expect(input.props.onPointerDown).toBeUndefined();
+      expect(input.props.onPointerMove).toBeUndefined();
+    }
+    for (const cap of caps) {
+      expect(typeof cap.props.onPointerDown).toBe('function');
+      expect(typeof cap.props.onPointerMove).toBe('function');
+    }
+
+    resetHooks();
+    const portraitTree = renderRoot(ReaperDeck, {
+      snapshot: sampleSnapshot(),
+      disabled: false,
+      locked: false,
+      layout: 'phone-portrait',
+      send: vi.fn(),
+      openInspector: vi.fn(),
+    });
+    const hInputs = nodes(portraitTree).filter(n => n.type === 'input' && n.props.type === 'range');
+    const hCaps = nodes(portraitTree).filter(n => n.props.class === 'reaper-hfader-cap');
+    expect(hInputs.length).toBeGreaterThan(0);
+    expect(hCaps).toHaveLength(hInputs.length);
+    for (const input of hInputs) {
+      expect(input.props.onPointerDown).toBeUndefined();
+      expect(input.props.onPointerMove).toBeUndefined();
+    }
+    for (const cap of hCaps) {
+      expect(typeof cap.props.onPointerDown).toBe('function');
+      expect(typeof cap.props.onPointerMove).toBe('function');
+    }
+  });
+
+  it('holds released REAPER fader value against stale poll snapshots until REAPER catches up', () => {
+    const adapter = new FakeSocketAdapter();
+    const states: RigState[] = [];
+    const conn = new RigConnection(adapter, cb => cb());
+    conn.subscribe(s => states.push(s));
+    conn.connect('ws://127.0.0.1:8787/ws');
+    adapter.latest.handlers.open();
+    const base = sampleSnapshot();
+    adapter.latest.handlers.message(JSON.stringify({ v: 'v1', type: 'reaper_snapshot', snapshot: base }));
+
+    // Drag track 3 from 0.71 to 0.35 and release.
+    conn.send({ type: 'reaper', action: { type: 'set_volume', track: 3, volume_norm: 0.35, touch_end: false } });
+    conn.send({ type: 'reaper', action: { type: 'set_volume', track: 3, volume_norm: 0.35, touch_end: true } });
+
+    // Stale intermediate poll arrives (0.60) -> must stay pinned at 0.35!
+    const stale = {
+      ...base,
+      tracks: base.tracks.map(t => (t.index === 3 ? { ...t, volume_norm: 0.6 } : t)),
+    };
+    adapter.latest.handlers.message(JSON.stringify({ v: 'v1', type: 'reaper_snapshot', snapshot: stale }));
+    expect(states.at(-1)?.reaperSnapshot?.tracks.find(t => t.index === 3)?.volume_norm).toBe(0.35);
+
+    // Matching poll arrives (0.35) -> settling entry clears cleanly.
+    const caughtUp = {
+      ...base,
+      tracks: base.tracks.map(t => (t.index === 3 ? { ...t, volume_norm: 0.35 } : t)),
+    };
+    adapter.latest.handlers.message(JSON.stringify({ v: 'v1', type: 'reaper_snapshot', snapshot: caughtUp }));
+    expect(states.at(-1)?.reaperSnapshot?.tracks.find(t => t.index === 3)?.volume_norm).toBe(0.35);
+    conn.disconnect();
+  });
 });
