@@ -1,5 +1,5 @@
-import { MASTER_FADER, parseServerEvent, serializeCommand } from './protocol';
-import type { FaderSnapshot, MixerSnapshot, RigCommand } from './protocol';
+import { MASTER_FADER, parseServerEvent, reaperNormToDbTenths, serializeCommand } from './protocol';
+import type { BridgeMode, FaderSnapshot, MixerSnapshot, ReaperSnapshot, RigCommand } from './protocol';
 
 export interface SocketHandlers {
   open(): void;
@@ -39,6 +39,7 @@ export class BrowserSocketAdapter implements SocketAdapter {
 export interface RigState {
   status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'auth_required';
   snapshot: MixerSnapshot | null;
+  reaperSnapshot?: ReaperSnapshot | null;
   error: string | null;
 }
 
@@ -61,6 +62,10 @@ export class RigConnection {
   private touchTimer: ReturnType<typeof setInterval> | undefined;
   private readonly pending = new Map<number, number>();
   private readonly touched = new Map<number, FaderSnapshot>();
+  private readonly reaperVolPending = new Map<number, number>();
+  private readonly reaperVolTouched = new Map<number, number>();
+  private readonly reaperPanPending = new Map<number, number>();
+  private readonly reaperPanTouched = new Map<number, number>();
   private readonly listeners = new Set<Listener>();
   private state: RigState = { status: 'disconnected', snapshot: null, error: null };
   private url = '';
@@ -78,6 +83,15 @@ export class RigConnection {
     if (options.token) options.storage?.setItem('gigkrew_token', options.token);
   }
 
+  get reaperSnapshot(): ReaperSnapshot | null {
+    return this.view().reaperSnapshot ?? null;
+  }
+
+  get mode(): BridgeMode | null {
+    const current = this.state;
+    return current.reaperSnapshot ? 'reaper' : (current.snapshot?.mode ?? null);
+  }
+
   connect(url: string): void {
     this.url = url;
     this.stopped = false;
@@ -89,7 +103,7 @@ export class RigConnection {
     this.clearRetry();
     this.resetSocket();
     const generation = this.generation;
-    this.update({ status: reconnecting ? 'reconnecting' : 'connecting', error: null, snapshot: null });
+    this.update({ status: reconnecting ? 'reconnecting' : 'connecting', error: null, snapshot: null, reaperSnapshot: undefined });
     if (this.options.fetch) {
       void this.checkAuth(generation);
     } else {
@@ -135,7 +149,7 @@ export class RigConnection {
 
   private scheduleReconnect(error: string | null = null): void {
     this.resetSocket();
-    this.update({ status: 'reconnecting', error, snapshot: null });
+    this.update({ status: 'reconnecting', error, snapshot: null, reaperSnapshot: undefined });
     const delay = Math.min(500 * 2 ** this.retry++, 5000);
     const schedule = this.options.schedule ?? setTimeout;
     this.retryTimer = schedule(() => this.attempt(true), delay);
@@ -152,7 +166,7 @@ export class RigConnection {
     this.options.storage?.removeItem('gigkrew_token');
     this.clearRetry();
     this.resetSocket();
-    this.update({ status: 'auth_required', snapshot: null, error: null });
+    this.update({ status: 'auth_required', snapshot: null, reaperSnapshot: undefined, error: null });
   }
 
   private authHeaders(): Record<string, string> {
@@ -188,26 +202,66 @@ export class RigConnection {
     this.stopped = true;
     this.clearRetry();
     this.resetSocket();
-    this.update({ status: 'disconnected', error, snapshot: null });
+    this.update({ status: 'disconnected', error, snapshot: null, reaperSnapshot: undefined });
   }
 
   send(command: RigCommand): void {
     if (this.state.status !== 'connected') return;
+    if (command.type === 'reaper') {
+      const { action } = command;
+      if (action.type === 'set_volume' && !action.touch_end) {
+        this.reaperVolTouched.set(action.track, action.volume_norm);
+        this.reaperVolPending.set(action.track, action.volume_norm);
+        this.scheduleFlush();
+        this.emit();
+        return;
+      }
+      if (action.type === 'set_pan' && !action.touch_end) {
+        this.reaperPanTouched.set(action.track, action.pan);
+        this.reaperPanPending.set(action.track, action.pan);
+        this.scheduleFlush();
+        this.emit();
+        return;
+      }
+      if (action.type === 'set_volume' && action.touch_end) {
+        this.reaperVolPending.delete(action.track);
+        this.reaperVolTouched.delete(action.track);
+        if (this.state.reaperSnapshot) {
+          this.state = {
+            ...this.state,
+            reaperSnapshot: this.withReaperOverrides(
+              this.state.reaperSnapshot,
+              new Map([[action.track, action.volume_norm]]),
+              new Map(),
+            ),
+          };
+        }
+      } else if (action.type === 'set_pan' && action.touch_end) {
+        this.reaperPanPending.delete(action.track);
+        this.reaperPanTouched.delete(action.track);
+        if (this.state.reaperSnapshot) {
+          this.state = {
+            ...this.state,
+            reaperSnapshot: this.withReaperOverrides(
+              this.state.reaperSnapshot,
+              new Map(),
+              new Map([[action.track, action.pan]]),
+            ),
+          };
+        }
+      }
+      this.flushMoves();
+      if (this.state.status !== 'connected') return;
+      this.write(command);
+      this.emit();
+      return;
+    }
     if (command.type === 'fader_move') {
       const { fader, position } = command;
       const held = this.touched.get(fader);
       if (held) this.touched.set(fader, { ...held, position });
       this.pending.set(fader, position);
-      if (!this.framePending) {
-        this.framePending = true;
-        const generation = this.generation;
-        this.scheduleFrame(() => {
-          if (generation !== this.generation) return;
-          this.framePending = false;
-          this.flushMoves();
-          this.emit();
-        });
-      }
+      this.scheduleFlush();
       return;
     }
 
@@ -254,12 +308,23 @@ export class RigConnection {
       }
       return;
     }
+    if (event.type === 'reaper_snapshot') {
+      this.pending.clear();
+      this.touched.clear();
+      this.syncTouchTimer();
+      this.update({ snapshot: null, reaperSnapshot: event.snapshot, error: null });
+      return;
+    }
+    this.reaperVolPending.clear();
+    this.reaperVolTouched.clear();
+    this.reaperPanPending.clear();
+    this.reaperPanTouched.clear();
     const snapshot = event.snapshot;
     for (const [fader, held] of this.touched) {
       const level = this.level(snapshot, fader);
       if (level.position === held.position) this.touched.set(fader, level);
     }
-    this.update({ snapshot, error: null });
+    this.update({ snapshot, reaperSnapshot: undefined, error: null });
   }
 
   private level(snapshot: MixerSnapshot, fader: number): FaderSnapshot {
@@ -277,21 +342,68 @@ export class RigConnection {
     };
   }
 
+  private withReaperOverrides(
+    snapshot: ReaperSnapshot,
+    vols: ReadonlyMap<number, number>,
+    pans: ReadonlyMap<number, number>,
+  ): ReaperSnapshot {
+    const masterVol = vols.get(0);
+    const masterPan = pans.get(0);
+    const master = masterVol !== undefined || masterPan !== undefined
+      ? {
+          ...snapshot.master,
+          ...(masterVol !== undefined ? { volume_norm: masterVol, db_tenths: reaperNormToDbTenths(masterVol) } : {}),
+          ...(masterPan !== undefined ? { pan: masterPan } : {}),
+        }
+      : snapshot.master;
+    const tracks = snapshot.tracks.map(track => {
+      const vol = vols.get(track.index);
+      const pan = pans.get(track.index);
+      if (vol === undefined && pan === undefined) return track;
+      return {
+        ...track,
+        ...(vol !== undefined ? { volume_norm: vol, db_tenths: reaperNormToDbTenths(vol) } : {}),
+        ...(pan !== undefined ? { pan } : {}),
+      };
+    });
+    return { ...snapshot, master, tracks };
+  }
+
   private view(): RigState {
-    const { snapshot } = this.state;
+    const { snapshot, reaperSnapshot } = this.state;
+    if (reaperSnapshot && (this.reaperVolTouched.size > 0 || this.reaperPanTouched.size > 0)) {
+      return {
+        ...this.state,
+        reaperSnapshot: this.withReaperOverrides(reaperSnapshot, this.reaperVolTouched, this.reaperPanTouched),
+      };
+    }
     return snapshot && this.touched.size > 0
       ? { ...this.state, snapshot: this.withLevels(snapshot, this.touched) }
       : this.state;
   }
 
   private update(next: Partial<RigState>): void {
-    this.state = { ...this.state, ...next };
+    const merged: RigState = { ...this.state, ...next };
+    if (merged.reaperSnapshot === undefined) delete merged.reaperSnapshot;
+    this.state = merged;
     this.emit();
   }
 
   private emit(): void {
     const state = this.view();
     for (const listener of this.listeners) listener(state);
+  }
+
+  private scheduleFlush(): void {
+    if (this.framePending) return;
+    this.framePending = true;
+    const generation = this.generation;
+    this.scheduleFrame(() => {
+      if (generation !== this.generation) return;
+      this.framePending = false;
+      this.flushMoves();
+      this.emit();
+    });
   }
 
   private syncTouchTimer(): void {
@@ -309,6 +421,14 @@ export class RigConnection {
   private flushMoves(): void {
     for (const [fader, position] of this.pending) this.write({ type: 'fader_move', fader, position });
     this.pending.clear();
+    for (const [track, volume_norm] of this.reaperVolPending) {
+      this.write({ type: 'reaper', action: { type: 'set_volume', track, volume_norm, touch_end: false } });
+    }
+    this.reaperVolPending.clear();
+    for (const [track, pan] of this.reaperPanPending) {
+      this.write({ type: 'reaper', action: { type: 'set_pan', track, pan, touch_end: false } });
+    }
+    this.reaperPanPending.clear();
   }
 
   private write(command: RigCommand): void {
@@ -325,6 +445,10 @@ export class RigConnection {
     this.socket = null;
     socket?.close();
     this.pending.clear();
+    this.reaperVolPending.clear();
+    this.reaperVolTouched.clear();
+    this.reaperPanPending.clear();
+    this.reaperPanTouched.clear();
     this.framePending = false;
     this.touched.clear();
     this.syncTouchTimer();

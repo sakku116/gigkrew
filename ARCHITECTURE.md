@@ -16,13 +16,17 @@ Domain terms follow [GLOSSARY.md](GLOSSARY.md).
 ```mermaid
 flowchart TB
     subgraph Laptop["DAW laptop (Rust Bridge)"]
-        DAW["DAW / Virtual MIDI Loopback Pair"]
+        Reaper["REAPER Web Interface<br/>+ gigkrew_fx.lua helper"]
+        ReaperClient["ReaperClient<br/>20 Hz HTTP poller, folder depth,<br/>sends, ExtState FX RPC"]
+        DAW["Other DAWs / Virtual MIDI Loopback Pair"]
         subgraph Seam1["Seam 1: MidiTransport"]
             MT["Adapters:<br/>MidirAdapter<br/>DemoRigAdapter<br/>FakeMidiTransport"]
         end
         Engine["MixerEngine<br/>Pure synchronous MCU codec,<br/>LCD buffer, handshake, meters,<br/>authoritative Mixer Snapshot"]
-        Server["BridgeServer<br/>Axum HTTP/WS, embedded PWA,<br/>Access Gate, MIDI setup API,<br/>25 Hz meter throttling, LAN QR"]
+        Server["BridgeServer<br/>Axum HTTP/WS, embedded PWA,<br/>Access Gate, REAPER + MIDI APIs,<br/>LAN QR"]
 
+        Reaper <-->|"Localhost HTTP /_/"| ReaperClient
+        ReaperClient <--> Server
         DAW <--> MT
         MT <--> Engine
         Engine <--> Server
@@ -30,10 +34,10 @@ flowchart TB
 
     subgraph Mobile["Mobile browser (Preact PWA Surface)"]
         subgraph Seam2["Seam 2: SocketAdapter"]
-            Conn["RigConnection<br/>Adapters: BrowserSocketAdapter, FakeSocketAdapter<br/>Auto-reconnect, auth token, optimistic touch lock,<br/>rAF fader coalescing"]
+            Conn["RigConnection<br/>Adapters: BrowserSocketAdapter, FakeSocketAdapter<br/>Auto-reconnect, auth token, optimistic touch lock,<br/>rAF fader and pan coalescing"]
         end
         Guard["GuardMode<br/>Lock rules & 600 ms hold guards"]
-        Views["Surface Views<br/>TopBar, MixerDeck, ChannelStrip,<br/>MasterStrip, DetailOverlay,<br/>MarkerDrawer, SetupModal"]
+        Views["Surface Views<br/>TopBar, ReaperDeck, TrackInspector,<br/>MixerDeck, DetailOverlay,<br/>MarkerDrawer, SetupModal"]
 
         Conn --> Views
         Guard --> Views
@@ -79,85 +83,83 @@ Protocol details encapsulated here:
 - Channel Pressure (`0xD0`) peak (`0..12`) and clip (`0x0E`/`0x0F`) meter decoding.
 - 10-digit timecode and 2-digit assignment 7-segment CC decoding (`0x40..0x4B`) on both MIDI channel 0 (`0xB0`) and channel 15 (`0xBF`).
 
-### 3. `BridgeServer` (Rust, HTTP/WebSocket host)
+### 3. `ReaperClient` (Rust, REAPER Native backend)
 
-Owns the Axum server, Access Gate authentication, embedded Surface serving, runtime MIDI switching, and startup LAN discovery with terminal QR output.
+Drives the primary REAPER Native experience over REAPER's built-in localhost Web Interface (`/_/`) without virtual MIDI drivers.
+
+- Polls `TRANSPORT;TRACK;MARKER` at 20 Hz plus cached `GET/TRACK/{i}/I_FOLDERDEPTH` queries to compute nested `folder_depth` and `parent_index` for every track in exact project order (`1..=N`) alongside Master (`0`).
+- Maps REAPER's quartic volume taper (`norm = (vol / 3.9810717055)^0.25`) to `0..1` fader positions (`0.70794576` = `0.0 dB` unity) and absolute `-1..+1` `D_PAN` values.
+- Runs serialized ExtState RPC calls against `Scripts/GigKrew/gigkrew_fx.lua` (installed via `gigkrew setup --reaper-native`) for per-track plugin listing, bypass toggling, parameter listing, and live parameter editing with REAPER-formatted display values.
+- Exposes per-track sends (`GET /api/reaper/tracks/{track}/sends` and `POST /api/reaper/tracks/{track}/sends/{send}`).
+
+### 4. `BridgeServer` (Rust, HTTP/WebSocket host)
+
+Owns the Axum server, Access Gate authentication, embedded Surface serving, runtime REAPER and MIDI switching, and startup LAN discovery with terminal QR output.
 
 Interface:
 - `build_router(state: Arc<BridgeState>) -> Router` builds the full Axum router for in-process testing without binding a socket.
 - `serve(config: BridgeConfig) -> io::Result<()>` binds `0.0.0.0:<port>`, prints the LAN URL, QR code, and PIN, and serves HTTP and WebSocket traffic.
 
 Internal responsibilities:
-- Access Gate middleware protects `/ws` and `/api/midi/*` using constant-time verification of a 4-digit PIN login (`POST /api/auth/login`), HttpOnly session cookie, Bearer header, or `?token=` query parameter, plus origin checks on WebSocket upgrades. Static Surface assets and `/api/auth/*` remain reachable so devices can load the PIN prompt.
-- Broadcast coalescing sends a full `MixerSnapshot` on connect and discrete state changes immediately, while coalescing high-rate `ServerEvent::Meters` updates onto a 40 ms (25 Hz) tick.
+- Access Gate middleware protects `/ws`, `/api/reaper/*`, and `/api/midi/*` using constant-time verification of a 4-digit PIN login (`POST /api/auth/login`), HttpOnly session cookie, Bearer header, or `?token=` query parameter, plus origin checks on WebSocket upgrades. Static Surface assets and `/api/auth/*` remain reachable so devices can load the PIN prompt.
+- Broadcast coalescing sends a full `ReaperSnapshot` (in REAPER mode) or `MixerSnapshot` (in MCU/Demo mode) on connect and state changes, while coalescing high-rate MCU `ServerEvent::Meters` updates onto a 40 ms (25 Hz) tick.
 - Embedded static serving uses `rust-embed` to serve `web/dist` directly from the binary with appropriate `Content-Type` and `Cache-Control` headers, falling back to `index.html` only for non-API and non-WebSocket routes (or serving from disk when `--web-dir` is explicitly given).
-- MIDI setup HTTP routes (`GET /api/midi/status`, `POST /api/midi/connect`, `POST /api/midi/disconnect`, `POST /api/midi/demo`) allow switching live Loopback Pairs and Demo Rig at runtime while releasing any active fader touches safely.
+- Runtime mode switching routes (`/api/reaper/connect`, `/api/reaper/disconnect`, `/api/midi/connect`, `/api/midi/disconnect`, `/api/midi/demo`) allow switching between REAPER Native, live MIDI Loopback Pairs, and Demo Rig cleanly.
 
-### 4. `RigConnection` (TypeScript, Seam 2)
+### 5. `RigConnection` (TypeScript, Seam 2)
 
-Single owner of mobile connection state, token persistence, automatic reconnect with capped exponential backoff, optimistic Fader Touch state, and outgoing gesture coalescing.
+Single owner of mobile connection state, token persistence, automatic reconnect with capped exponential backoff, optimistic Fader/Pan touch state, and outgoing gesture coalescing.
 
 Interface:
 - `connect(url)` / `disconnect()` / `login(pin)` / `request(path, init)`
-- `send(cmd: RigCommand)` coalesces rapid `fader_move` events to one frame per animation frame without dropping `fader_touch` or button events.
-- `subscribe(listener) -> () => void` notifies the UI of `{ status, snapshot, error }`.
+- `send(cmd: RigCommand)` coalesces rapid MCU `fader_move` and REAPER `set_volume` / `set_pan` drag updates to one frame per animation frame, holds optimistic touch state against incoming poll updates until release, and flushes cleanly before discrete commands.
+- `subscribe(listener) -> () => void` notifies the UI of `{ status, snapshot, reaperSnapshot, error }`.
 
 Adapters:
 - `BrowserSocketAdapter`: native browser `WebSocket`.
-- `FakeSocketAdapter`: deterministic test double for reconnect backoff, auth failure, touch lock, meter merging, and coalescing tests.
+- `FakeSocketAdapter`: deterministic test double for reconnect backoff, auth failure, touch lock, meter merging, REAPER mode switching, and coalescing tests.
 
-### 5. `GuardMode` and `Surface Views` (TypeScript + Preact)
+### 6. `GuardMode` and `Surface Views` (TypeScript + Preact)
 
-Pure touch UI driven by `RigConnection` snapshots and local `GuardMode` state (`web/src/guard.ts`). No raw MIDI bytes or MCU logic exist in the browser.
+Pure touch UI driven by `RigConnection` snapshots and local `GuardMode` state (`web/src/guard.ts`). No raw MIDI bytes or REAPER wire strings exist in the browser.
 
-- Landscape layout renders 8 Strips and the Master Fader side by side.
-- Portrait layout shows 4 Strips at a time with `01-04` / `05-08` buttons, horizontal touch swipe on non-interactive deck areas, and a sticky Master Fader.
-- `DetailOverlay` switches between the Plug-In parameter panel (8 touch V-Pots, device and page navigation, modifiers, and F1 to F4) and the Sends panel (send slots 1 to 8, Flip, and per-strip on/off toggles).
-- `MarkerDrawer` displays setlist markers from the Scribble Strip alongside Prev/Next Song jump buttons.
-- `GuardMode` disables strip faders, V-Pots, and navigation taps while requiring a 600 ms hold (`HoldButton`) on Mute, Master Fader unlock, and Transport controls.
+- **REAPER Native mode (`ReaperDeck` + `TrackInspector`)**: renders Master sticky on the left and all project tracks (`1..=N`) left-to-right in one horizontal scroll rail, with tall dB-scaled faders (double-tap `0.0 dB` unity snap), bipolar `L / C / R` pan sliders (tap badge or double-tap Center reset), native track colors, folder collapse/expand toggles with hidden-track counts, stepped left-edge child indentation connectors, and a per-track slide-over `TrackInspector` for FX plugins (bypass, search, live parameter sliders) and Sends (mute, level, pan).
+- **MCU / Demo mode (`MixerDeck` + `DetailOverlay`)**: renders 8 Strips and the Master Fader with horizontal scroll on narrow screens, plus `DetailOverlay` for Plug-In parameters and Sends-on-Faders.
+- `MarkerDrawer` displays full named REAPER project markers (with color dots and timestamps) in REAPER mode, or MCU Scribble Strip markers in MCU/Demo mode.
+- `SetupModal` puts REAPER Native connection and FX helper diagnostics first, with MIDI/MCU port selection, DAW checklists, and Demo Rig below.
+- `GuardMode` disables strip faders, pan/V-Pots, FX parameter edits, and navigation taps while requiring a 600 ms hold (`HoldButton`) on Mute, Master Fader unlock, and Transport controls.
 
 ## Wire contract (`v1`)
 
 Bridge and Surface exchange versioned JSON objects (`"v": "v1"`). Both Rust (`bridge/src/protocol.rs`) and TypeScript (`web/src/protocol.ts`) parse and validate against the shared fixtures in `contracts/v1-fixtures.json`.
 
-- Server to client (`ServerEvent`): `snapshot`, `meters`, `error`.
-- Client to server (`RigCommand`): `fader_touch`, `fader_move`, `button`, `select_press`, `send_select`, `modified`, `vpot_turn`, `vpot_press`.
-- HTTP routes: `GET /api/auth/status`, `POST /api/auth/login`, `GET /api/midi/status`, `POST /api/midi/connect`, `POST /api/midi/disconnect`, `POST /api/midi/demo`.
+- Server to client (`ServerEvent`): `reaper_snapshot`, `snapshot`, `meters`, `error`.
+- Client to server (`RigCommand`): `reaper` (`set_volume`, `set_pan`, `toggle_mute`, `toggle_solo`, `toggle_rec_arm`, `select_track`, `transport`, `jump_marker`), `fader_touch`, `fader_move`, `button`, `select_press`, `send_select`, `modified`, `vpot_turn`, `vpot_press`.
+- HTTP routes:
+  - Auth: `GET /api/auth/status`, `POST /api/auth/login`
+  - REAPER Native: `GET /api/reaper/status`, `POST /api/reaper/connect`, `POST /api/reaper/disconnect`, `GET /api/reaper/tracks/{track}/fx`, `GET /api/reaper/tracks/{track}/fx/{fx}/params`, `POST /api/reaper/tracks/{track}/fx/{fx}/param/{param}`, `POST /api/reaper/tracks/{track}/fx/{fx}/bypass`, `GET /api/reaper/tracks/{track}/sends`, `POST /api/reaper/tracks/{track}/sends/{send}`
+  - MIDI / MCU: `GET /api/midi/status`, `POST /api/midi/connect`, `POST /api/midi/disconnect`, `POST /api/midi/demo`
 
 ## Repository layout
 
-```text
-gigkrew/
-├── AGENTS.md
-├── ARCHITECTURE.md
-├── GLOSSARY.md
-├── README.md
-├── contracts/
-│   └── v1-fixtures.json         # Shared Rust/TypeScript wire contract fixtures
-├── bridge/                      # Rust Bridge crate (embeds web/dist in release)
-│   ├── Cargo.toml
-│   ├── src/
-│   │   ├── main.rs              # CLI parsing and server startup
-│   │   ├── lib.rs               # Public module exports for tests
-│   │   ├── protocol.rs          # v1 JSON wire types
-│   │   ├── engine.rs            # MixerEngine and MCU codec
-│   │   ├── server.rs            # BridgeServer, Access Gate, embedded PWA, MIDI routes
-│   │   └── transport/           # Seam 1: MidiTransport + midir + demo + fake
-│   └── tests/                   # Engine, DemoRig, Server, and Contract tests
-├── web/                         # Vite + TypeScript + Preact PWA Surface
-│   ├── index.html
-│   ├── package.json
-│   ├── public/                  # PWA manifest and PNG/SVG icons
-│   ├── src/
-│   │   ├── main.tsx             # Surface entrypoint and Access Gate PIN prompt
-│   │   ├── protocol.ts          # Mirrored v1 contract and runtime validators
-│   │   ├── connection.ts        # RigConnection + Seam 2 SocketAdapter
-│   │   ├── guard.ts             # GuardMode rules
-│   │   └── ui/                  # TopBar, MixerDeck, Fader, Vpot, HoldButton, DetailOverlay, MarkerDrawer, SetupModal
-│   └── tests/                   # Connection, protocol, guard, setup, vpot, and swipe tests
-└── scripts/
-    └── setup-reaper.ps1         # Windows MIDI port check and DrivenByMoss helper
-```
+| Path | Role |
+| --- | --- |
+| `contracts/v1-fixtures.json` | Shared Rust/TypeScript wire contract fixtures |
+| `bridge/src/main.rs` | CLI parsing (`--reaper`, `--demo`, `setup`, `update`) and server startup |
+| `bridge/src/protocol.rs` | `v1` JSON wire types for REAPER Native and MCU |
+| `bridge/src/reaper.rs` | `ReaperClient`, HTTP parser, folder depth calculation, Sends, and FX Lua RPC |
+| `bridge/assets/gigkrew_fx.lua` | REAPER Lua helper script installed by `gigkrew setup --reaper-native` |
+| `bridge/src/engine.rs` | `MixerEngine` and MCU codec |
+| `bridge/src/server.rs` | `BridgeServer`, Access Gate, embedded PWA, REAPER and MIDI routes |
+| `bridge/src/setup.rs` | Host diagnostics, REAPER Native FX helper installer, and DrivenByMoss setup |
+| `bridge/src/transport/` | Seam 1: `MidiTransport` + `midir` + `demo` + `fake` |
+| `web/src/main.tsx` | Surface entrypoint, Access Gate PIN prompt, and mode switching |
+| `web/src/protocol.ts` | Mirrored `v1` contract, validators, dB/pan formatters, and folder visibility helper |
+| `web/src/connection.ts` | `RigConnection` + Seam 2 `SocketAdapter` with optimistic touch lock and rAF coalescing |
+| `web/src/guard.ts` | `GuardMode` rules |
+| `web/src/ui/` | `TopBar`, `ReaperDeck`, `TrackInspector`, `MixerDeck`, `Fader`, `Vpot`, `HoldButton`, `DetailOverlay`, `MarkerDrawer`, `SetupModal` |
+| `web/tests/` | Connection, protocol, REAPER UI/inspector, guard, setup, V-Pot, and swipe tests |
+| `scripts/` | Cross-platform install scripts and Windows REAPER helper |
 
 ## Testing strategy
 

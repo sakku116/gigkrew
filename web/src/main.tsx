@@ -6,7 +6,9 @@ import type { RigCommand } from './protocol';
 import { DetailOverlay } from './ui/DetailOverlay';
 import { MarkerDrawer } from './ui/MarkerDrawer';
 import { MixerDeck } from './ui/MixerDeck';
+import { ReaperDeck } from './ui/ReaperDeck';
 import { TopBar } from './ui/TopBar';
+import { TrackInspector } from './ui/TrackInspector';
 import { SetupModal, getMidiStatus } from './ui/SetupModal';
 import type { MidiStatus } from './ui/SetupModal';
 import './style.css';
@@ -30,16 +32,22 @@ function Surface() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [markersOpen, setMarkersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [inspectedTrack, setInspectedTrack] = useState<number | null>(null);
   const [locked, setLocked] = useState(false);
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const { snapshot } = state;
-  const detailMode = !snapshot ? null : snapshot.assign_mode.plugin !== 'off' ? 'plugin'
+  const reaperSnapshot = state.reaperSnapshot ?? null;
+  const isReaper = reaperSnapshot !== null;
+  const detailMode = isReaper || !snapshot ? null : snapshot.assign_mode.plugin !== 'off' ? 'plugin'
     : snapshot.assign_mode.send !== 'off' ? 'send' : null;
   useEffect(() => {
     if (!detailMode) setPanelOpen(false);
   }, [detailMode]);
+  useEffect(() => {
+    if (!isReaper) setInspectedTrack(null);
+  }, [isReaper]);
   const markerLed = snapshot?.transport.marker_mode ?? 'off';
   const prevMarkerLed = useRef(markerLed);
   useEffect(() => {
@@ -54,7 +62,7 @@ function Surface() {
     refresh();
     const timer = window.setInterval(refresh, 5000);
     return () => window.clearInterval(timer);
-  }, [state.status, state.snapshot?.mode]);
+  }, [state.status, state.snapshot?.mode, isReaper]);
   useEffect(() => {
     const unsubscribe = rig.subscribe(setState);
     reconnect();
@@ -63,7 +71,20 @@ function Surface() {
       rig.disconnect();
     };
   }, []);
-  const disabled = state.status !== 'connected' || snapshot === null;
+  const disabled = state.status !== 'connected' || (!isReaper && snapshot === null);
+  const midiLabel = isReaper || midi?.mode === 'reaper'
+    ? 'REAPER'
+    : midi?.mode === 'demo' ? 'DEMO' : midi?.connected ? 'LIVE' : 'NO MIDI';
+  const inspectedInfo = isReaper && inspectedTrack !== null
+    ? inspectedTrack === 0
+      ? { track: 0, name: 'Master', color: null, sendCount: 0 }
+      : (() => {
+          const found = reaperSnapshot.tracks.find(t => t.index === inspectedTrack);
+          return found
+            ? { track: found.index, name: found.name.trim() || `Track ${found.index}`, color: found.color, sendCount: found.send_count }
+            : null;
+        })()
+    : null;
   return (
     <div class="surface" data-locked={locked}>
       <TopBar
@@ -71,7 +92,7 @@ function Surface() {
         disabled={disabled}
         reconnect={reconnect}
         send={send}
-        midiLabel={midi?.mode === 'demo' ? 'DEMO' : midi?.connected ? 'LIVE' : 'NO MIDI'}
+        midiLabel={midiLabel}
         openSetup={() => setSetupOpen(true)}
         markersOpen={markersOpen}
         toggleMarkers={() => setMarkersOpen(open => !open)}
@@ -81,9 +102,28 @@ function Surface() {
         locked={locked}
         toggleLock={() => setLocked(value => !value)}
       />
-      {markersOpen && <MarkerDrawer snapshot={snapshot} disabled={disabled || locked} send={send} />}
+      {markersOpen && (
+        <MarkerDrawer
+          snapshot={snapshot}
+          reaperSnapshot={reaperSnapshot}
+          disabled={disabled || locked}
+          send={send}
+        />
+      )}
       {setupOpen && state.status !== 'auth_required' && (
         <SetupModal status={midi} update={setMidi} close={() => setSetupOpen(false)} request={request} locked={locked} />
+      )}
+      {inspectedInfo && reaperSnapshot && state.status !== 'auth_required' && (
+        <TrackInspector
+          track={inspectedInfo.track}
+          name={inspectedInfo.name}
+          color={inspectedInfo.color}
+          sendCount={inspectedInfo.sendCount}
+          fxBridgeReady={reaperSnapshot.fx_bridge_ready}
+          locked={locked}
+          request={request}
+          close={() => setInspectedTrack(null)}
+        />
       )}
       {state.status === 'auth_required' && (
         <div class="setup-backdrop">
@@ -143,7 +183,15 @@ function Surface() {
         </div>
       )}
       {state.error && <div class="connection-error" role="alert">{state.error}</div>}
-      {panelOpen && snapshot && detailMode
+      {isReaper && reaperSnapshot ? (
+        <ReaperDeck
+          snapshot={reaperSnapshot}
+          disabled={disabled}
+          locked={locked}
+          send={send}
+          openInspector={setInspectedTrack}
+        />
+      ) : panelOpen && snapshot && detailMode
         ? <DetailOverlay key={detailMode} mode={detailMode} snapshot={snapshot} disabled={disabled || locked} send={send} />
         : <MixerDeck snapshot={snapshot} disabled={disabled} locked={locked} send={send} />}
     </div>

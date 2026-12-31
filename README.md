@@ -2,24 +2,30 @@
 
 GigKrew lets you mix a live DAW rig from a phone or tablet over local Wi-Fi, with no internet connection and no app store install.
 
-It is built for touring bands that run FOH and monitor mixes from a laptop instead of a hardware console. A small Rust executable (the Bridge) sits on the DAW laptop, talks Mackie Control Universal (MCU) over virtual MIDI, and serves a touch-first web app (the Surface) to any browser on the same local network.
+It is built for touring bands that run FOH and monitor mixes from a laptop instead of a hardware console. A small Rust executable (the Bridge) sits on the DAW laptop and serves a touch-first web app (the Surface) to any browser on the same local network. For REAPER users, **REAPER Native** connects directly to REAPER's built-in Web Interface with zero virtual MIDI drivers; for Ableton, Cubase, Studio One, Logic, and other DAWs, GigKrew speaks standard Mackie Control Universal (MCU) over virtual MIDI.
 
 ```mermaid
 flowchart LR
-    DAW[DAW on laptop<br/>REAPER, Ableton, Cubase, Studio One, Logic] <-->|Virtual MIDI Loopback Pair<br/>MCU Protocol| Bridge[GigKrew Bridge<br/>Single Rust binary]
+    Reaper[REAPER on laptop<br/>Built-in Web Interface + FX Lua helper] <-->|REAPER Native<br/>Localhost HTTP| Bridge[GigKrew Bridge<br/>Single Rust binary]
+    MCU[Other DAWs<br/>Ableton, Cubase, Studio One, Logic] <-->|Virtual MIDI Loopback Pair<br/>MCU Protocol| Bridge
     Bridge <-->|Local Wi-Fi<br/>HTTP + WebSocket| Phone[Phone or tablet browser<br/>Installable PWA Surface]
 ```
 
 ## What you can control
 
-- Eight channel strips per bank plus the Master Fader, synced two ways with your DAW track order.
-- Smooth 14-bit faders with touch signaling and echo suppression, plus Mute, Solo, Rec Arm, and Select LEDs.
-- Real-time peak and clip meters with automatic decay, rotary V-Pots with 11-LED rings for pan and assignments, and folder navigation via Select.
-- Sends-on-Faders (`SEND` + `FLIP`) with slots 1 to 8 and per-strip send toggles, so you can adjust monitor mixes without changing FOH.
-- Dedicated Plug-In parameter panel with eight touch controls labeled from your DAW, device and page stepping, and `SHIFT`, `OPT`, `CTRL`, `ALT`, and `F1` to `F4` keys.
-- Transport controls, 7-segment timecode and assignment readouts, and setlist marker jumping.
-- Live-safety features: one-tap Guard Mode (blocks accidental strip touches and requires a 600 ms hold on Mute, Master Fader, and Transport), optional Access Gate (4-digit PIN and scannable QR login token), and automatic WebSocket reconnect.
-- Built-in Demo Rig (`--demo`) with 16 simulated band tracks, folders, meters, sends, plugins, and markers for testing without MIDI hardware or an open DAW.
+### REAPER Native (Recommended for REAPER)
+
+- **Master Fader sticky on the left** with **all project tracks (`1..N`) in one smooth horizontal scroll rail** (no 8-track pagination or 7-character MCU truncation).
+- **Stage-grade faders and pan**: precision console faders with dB scale ticks, live `tabular-nums` dB readouts, double-tap `0.0 dB` unity snap, live 12-segment VU meters, and bipolar `L / C / R` pan controls with one-tap Center reset.
+- **Visual folder hierarchy**: native REAPER track colors, folder collapse/expand toggles with hidden-track count badges, and stepped left-edge indentation connectors for nested buses (`FOH`, `Drums`, `IEM`, and sub-folders).
+- **Per-track FX and Sends inspector**: tap `FX` on any track (or Master) to view every plugin on that track, toggle plugin Bypass, search/filter parameters, adjust VST sliders with live formatted readouts (`-18.0 dB`, `120 Hz`, `4.0:1`), and mix track sends (level, pan, and mute).
+- **Full transport and project markers**: live beats and timecode readout, Play/Stop/Rec/Repeat, Prev/Next Marker, and a marker drawer listing all named project markers for one-tap jumping.
+
+### Universal MCU and live safety
+
+- Works with Ableton Live, Cubase, Studio One, Logic Pro, and REAPER DrivenByMoss via 8-strip MCU banking, 14-bit faders, V-Pots, Sends-on-Faders (`SEND` + `FLIP`), Plug-In parameter panel, and setlist markers.
+- Live-safety features across every mode: one-tap **Guard Mode** (blocks accidental strip touches and requires a 600 ms hold on Mute, Master Fader unlock, and Transport), optional **Access Gate** (4-digit PIN and scannable QR login token), and automatic WebSocket reconnect.
+- Built-in **Demo Rig** (`--demo`) with 16 simulated band tracks, folders, meters, sends, plugins, and markers for testing without an open DAW.
 
 ## Install and update
 
@@ -62,9 +68,10 @@ Check your MIDI ports and DAW setup at any time without making network requests:
 gigkrew setup --check
 ```
 
-Or run the interactive opt-in setup (supports multiple DAWs, skips dependencies your OS or DAW does not need, and can fetch the latest upstream DrivenByMoss for REAPER):
+Or run the opt-in setup for REAPER Native (recommended) or MIDI/MCU DAWs:
 
 ```sh
+gigkrew setup --reaper-native
 gigkrew setup
 gigkrew setup --reaper
 gigkrew setup --daw reaper --daw ableton
@@ -114,19 +121,34 @@ cargo build --release --manifest-path bridge/Cargo.toml
 
 | Command or flag | Default | Description |
 | --- | --- | --- |
-| `--demo` | off | Start with the built-in 16-track Demo Rig instead of live MIDI. |
+| `--reaper <URL>` | none | Connect directly to REAPER's Web Interface (for example `http://127.0.0.1:8080`). |
+| `--demo` | off | Start with the built-in 16-track Demo Rig instead of live REAPER or MIDI. |
 | `--midi-in <PORT>` | none | Live MIDI input port name (`DAW-to-GigKrew`). Must be paired with `--midi-out`. |
 | `--midi-out <PORT>` | none | Live MIDI output port name (`GigKrew-to-DAW`). Must be paired with `--midi-in`. |
 | `--port <PORT>` | `8787` | TCP port for the HTTP and WebSocket server. |
 | `--web-dir <PATH>` | embedded | Serve a built Surface directory from disk instead of the embedded bundle. |
 | `--pin <4 DIGITS>` | random | Set a fixed 4-digit Access Gate PIN instead of generating one at startup. |
 | `--no-auth` | off | Disable the Access Gate. Use only on a private, trusted network. |
-| `setup [--check] [--reaper] [--daw <DAW>]` | interactive | Inspect host MIDI/REAPER diagnostics and run opt-in DAW dependency setup. |
+| `setup [--check] [--reaper-native] [--reaper] [--daw <DAW>]` | interactive | Inspect host REAPER/MIDI diagnostics and install the REAPER Native FX helper or MCU dependencies. |
 | `update [--check] [--version <TAG>]` | latest | Explicitly check for or install a SHA-256 verified release binary. |
 
-## Live setup with REAPER
+## Live setup with REAPER Native (Recommended)
 
-Stock REAPER MCU does not expose plugin parameter editing, so GigKrew pairs with the free DrivenByMoss extension (DrivenByMoss 26+ requires REAPER 7.55+).
+REAPER Native requires **no virtual MIDI drivers** and **no third-party extensions**. It talks directly to REAPER's built-in Web Interface and uses a tiny local Lua helper script for per-track plugin inspection.
+
+1. Run `gigkrew setup --reaper-native` on the DAW laptop to install and register `Scripts/GigKrew/gigkrew_fx.lua` in your REAPER resource folder.
+2. In REAPER, open **Preferences -> Control/OSC/web -> Add -> Web browser interface**, keep port `8080` (or pick any local port), and restart REAPER once so the FX helper action registers.
+3. Launch the Bridge pointing at REAPER (or connect at runtime from the **Rig Setup** modal in the Surface):
+
+```sh
+gigkrew --reaper http://127.0.0.1:8080
+```
+
+4. Scan the terminal QR code from your phone or tablet on the same Wi-Fi network. You immediately get sticky Master on the left, all tracks scrolling left-to-right with folder collapse/indentation, bipolar pan, and per-track `FX` and `Sends` controls.
+
+## Live setup with REAPER via MCU (Alternative)
+
+If you prefer an 8-strip MCU workflow or DrivenByMoss, GigKrew still supports REAPER over virtual MIDI (DrivenByMoss 26+ requires REAPER 7.55+):
 
 1. Run `gigkrew setup --reaper` to check your MIDI ports, install loopMIDI on Windows if needed, and optionally install the latest upstream DrivenByMoss into REAPER `UserPlugins` (or use `powershell -ExecutionPolicy Bypass -File .\scripts\setup-reaper.ps1` on Windows).
 2. Create two separate virtual MIDI loopback ports on your DAW laptop (for example via loopMIDI or Windows MIDI Services Tools on Windows, or IAC Driver on macOS): `GigKrew-to-DAW` and `DAW-to-GigKrew`.

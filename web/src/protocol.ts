@@ -16,7 +16,127 @@ const globalButtons = [
   'flip',
 ] as const;
 
-export type BridgeMode = 'demo' | 'live';
+export type BridgeMode = 'demo' | 'live' | 'reaper';
+export const REAPER_UNITY_NORM = 0.70794576;
+export const REAPER_MAX_VOLUME = 3.9810717055;
+
+export const reaperTransportCommands = [
+  'play',
+  'stop',
+  'record',
+  'repeat',
+  'rewind',
+  'fast_forward',
+  'prev_marker',
+  'next_marker',
+] as const;
+export type ReaperTransportCommand = typeof reaperTransportCommands[number];
+
+export type ReaperAction =
+  | { type: 'set_volume'; track: number; volume_norm: number; touch_end: boolean }
+  | { type: 'set_pan'; track: number; pan: number; touch_end: boolean }
+  | { type: 'toggle_mute'; track: number }
+  | { type: 'toggle_solo'; track: number }
+  | { type: 'toggle_rec_arm'; track: number }
+  | { type: 'select_track'; track: number }
+  | { type: 'transport'; command: ReaperTransportCommand }
+  | { type: 'jump_marker'; id: number };
+
+export interface ReaperTrackSnapshot {
+  index: number;
+  name: string;
+  color: string | null;
+  folder_depth: number;
+  is_folder: boolean;
+  parent_index: number | null;
+  volume_norm: number;
+  db_tenths: number | null;
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+  rec_arm: boolean;
+  selected: boolean;
+  has_fx: boolean;
+  send_count: number;
+  meter_peak: number;
+  meter_clip: boolean;
+}
+
+export interface ReaperMasterSnapshot {
+  volume_norm: number;
+  db_tenths: number | null;
+  pan: number;
+  mute: boolean;
+  meter_peak: number;
+  meter_clip: boolean;
+}
+
+export interface ReaperTransportSnapshot {
+  playing: boolean;
+  paused: boolean;
+  recording: boolean;
+  repeat: boolean;
+  position_str: string;
+  beats_str: string;
+}
+
+export interface ReaperMarkerSnapshot {
+  id: number;
+  name: string;
+  position: number;
+  color: string | null;
+}
+
+export interface ReaperSnapshot {
+  connected: boolean;
+  url: string;
+  fx_bridge_ready: boolean;
+  master: ReaperMasterSnapshot;
+  tracks: ReaperTrackSnapshot[];
+  transport: ReaperTransportSnapshot;
+  markers: ReaperMarkerSnapshot[];
+}
+
+export interface ReaperSendSnapshot {
+  index: number;
+  target_track: number;
+  target_name: string;
+  volume_norm: number;
+  db_tenths: number | null;
+  pan: number;
+  mute: boolean;
+}
+
+export interface ReaperFxInfo {
+  index: number;
+  name: string;
+  enabled: boolean;
+  offline: boolean;
+  param_count: number;
+}
+
+export interface ReaperFxParam {
+  index: number;
+  name: string;
+  value: number;
+  display: string;
+}
+
+export interface ReaperFxParamResult {
+  value: number;
+  display: string;
+}
+
+export interface ReaperFxBypassResult {
+  enabled: boolean;
+}
+
+export interface VisibleReaperTrack {
+  track: ReaperTrackSnapshot;
+  collapsed: boolean;
+  hiddenCount: number;
+  folderColor: string | null;
+}
 export type LedState = 'off' | 'flash' | 'on';
 export type StripButton = typeof stripButtons[number];
 export type NavigationButton = typeof navigationButtons[number];
@@ -34,6 +154,7 @@ export type ModifiedAction =
   | { type: 'vpot_press'; strip: number };
 
 export type RigCommand =
+  | { type: 'reaper'; action: ReaperAction }
   | { type: 'fader_touch'; fader: number; touched: boolean }
   | { type: 'fader_move'; fader: number; position: number }
   | { type: 'button'; button: ButtonId }
@@ -83,6 +204,7 @@ export interface MixerSnapshot {
 }
 
 export type ServerEvent =
+  | { type: 'reaper_snapshot'; snapshot: ReaperSnapshot }
   | { type: 'snapshot'; snapshot: MixerSnapshot }
   | { type: 'meters'; meters: MeterSnapshot[] }
   | { type: 'error'; message: string };
@@ -98,6 +220,10 @@ export function parseCommand(text: string): RigCommand | null {
   if (!message) return null;
   const { type, fader, position, touched, strip, delta, pressed, slot, modifier, action } = message;
   switch (type) {
+    case 'reaper': {
+      const reaperAction = parseReaperAction(action);
+      return reaperAction ? { type, action: reaperAction } : null;
+    }
     case 'fader_touch':
       return intInRange(fader, 0, MASTER_FADER) && typeof touched === 'boolean'
         ? { type, fader, touched } : null;
@@ -144,6 +270,9 @@ function parseButton(value: unknown): ButtonId | null {
 export function parseServerEvent(text: string): ServerEvent | null {
   const event = parseWire(text);
   if (!event) return null;
+  if (event.type === 'reaper_snapshot' && isReaperSnapshot(event.snapshot)) {
+    return { type: 'reaper_snapshot', snapshot: event.snapshot };
+  }
   if (event.type === 'snapshot' && isSnapshot(event.snapshot)) {
     return { type: 'snapshot', snapshot: event.snapshot };
   }
@@ -155,6 +284,157 @@ export function parseServerEvent(text: string): ServerEvent | null {
     return { type: 'error', message: event.message };
   }
   return null;
+}
+
+export function reaperNormToDbTenths(norm: number): number | null {
+  const clamped = Math.max(0, Math.min(1, norm));
+  const vol = REAPER_MAX_VOLUME * (clamped ** 4);
+  return vol > 0 ? Math.round(200 * Math.log10(vol)) : null;
+}
+
+export function formatDbTenths(db_tenths: number | null): string {
+  if (db_tenths === null) return '-inf';
+  const sign = db_tenths >= 0 ? '+' : '';
+  return `${sign}${(db_tenths / 10).toFixed(1)} dB`;
+}
+
+export function formatPan(pan: number): string {
+  const clamped = Math.max(-1, Math.min(1, Number.isFinite(pan) ? pan : 0));
+  const pct = Math.round(Math.abs(clamped) * 100);
+  if (pct === 0) return 'C';
+  return clamped < 0 ? `${pct}%L` : `${pct}%R`;
+}
+
+export function reaperVisibleTracks(
+  tracks: readonly ReaperTrackSnapshot[],
+  collapsedFolderIds: ReadonlySet<number>,
+): VisibleReaperTrack[] {
+  const byIndex = new Map<number, ReaperTrackSnapshot>();
+  for (const track of tracks) byIndex.set(track.index, track);
+
+  const hiddenBy = new Map<number, number>();
+  const visible: ReaperTrackSnapshot[] = [];
+  const ancestorColor = new Map<number, string | null>();
+
+  for (const track of tracks) {
+    let outermostCollapsed: number | null = null;
+    let nearestColor: string | null = null;
+    let parentId = track.parent_index;
+    let steps = 0;
+    while (parentId !== null && steps < tracks.length) {
+      const parent = byIndex.get(parentId);
+      if (!parent) break;
+      if (nearestColor === null && parent.color) nearestColor = parent.color;
+      if (collapsedFolderIds.has(parent.index)) outermostCollapsed = parent.index;
+      parentId = parent.parent_index;
+      steps++;
+    }
+    if (outermostCollapsed !== null) {
+      hiddenBy.set(outermostCollapsed, (hiddenBy.get(outermostCollapsed) ?? 0) + 1);
+    } else {
+      visible.push(track);
+      ancestorColor.set(track.index, nearestColor);
+    }
+  }
+
+  return visible.map(track => ({
+    track,
+    collapsed: track.is_folder && collapsedFolderIds.has(track.index),
+    hiddenCount: hiddenBy.get(track.index) ?? 0,
+    folderColor: ancestorColor.get(track.index) ?? null,
+  }));
+}
+
+function parseReaperAction(value: unknown): ReaperAction | null {
+  if (!isRecord(value)) return null;
+  const { type, track, volume_norm, pan, touch_end, command, id } = value;
+  switch (type) {
+    case 'set_volume':
+      return nonNegInt(track) && finiteInRange(volume_norm, 0, 1) && typeof touch_end === 'boolean'
+        ? { type, track, volume_norm, touch_end } : null;
+    case 'set_pan':
+      return nonNegInt(track) && finiteInRange(pan, -1, 1) && typeof touch_end === 'boolean'
+        ? { type, track, pan, touch_end } : null;
+    case 'toggle_mute':
+    case 'toggle_solo':
+    case 'toggle_rec_arm':
+    case 'select_track':
+      return nonNegInt(track) ? { type, track } : null;
+    case 'transport':
+      return oneOf(command, reaperTransportCommands) ? { type, command } : null;
+    case 'jump_marker':
+      return nonNegInt(id) ? { type, id } : null;
+    default:
+      return null;
+  }
+}
+
+function isReaperSnapshot(value: unknown): value is ReaperSnapshot {
+  if (!isRecord(value)) return false;
+  return typeof value.connected === 'boolean'
+    && typeof value.url === 'string'
+    && typeof value.fx_bridge_ready === 'boolean'
+    && isReaperMaster(value.master)
+    && Array.isArray(value.tracks) && value.tracks.every(isReaperTrack)
+    && isReaperTransport(value.transport)
+    && Array.isArray(value.markers) && value.markers.every(isReaperMarker);
+}
+
+function isReaperMaster(value: unknown): value is ReaperMasterSnapshot {
+  return isRecord(value)
+    && finiteInRange(value.volume_norm, 0, 1)
+    && (value.db_tenths === null || intInRange(value.db_tenths, -32768, 32767))
+    && finiteInRange(value.pan, -1, 1)
+    && typeof value.mute === 'boolean'
+    && intInRange(value.meter_peak, 0, 12)
+    && typeof value.meter_clip === 'boolean';
+}
+
+function isReaperTrack(value: unknown): value is ReaperTrackSnapshot {
+  return isRecord(value)
+    && nonNegInt(value.index)
+    && typeof value.name === 'string'
+    && (value.color === null || typeof value.color === 'string')
+    && intInRange(value.folder_depth, 0, 255)
+    && typeof value.is_folder === 'boolean'
+    && (value.parent_index === null || nonNegInt(value.parent_index))
+    && finiteInRange(value.volume_norm, 0, 1)
+    && (value.db_tenths === null || intInRange(value.db_tenths, -32768, 32767))
+    && finiteInRange(value.pan, -1, 1)
+    && typeof value.mute === 'boolean'
+    && typeof value.solo === 'boolean'
+    && typeof value.rec_arm === 'boolean'
+    && typeof value.selected === 'boolean'
+    && typeof value.has_fx === 'boolean'
+    && nonNegInt(value.send_count)
+    && intInRange(value.meter_peak, 0, 12)
+    && typeof value.meter_clip === 'boolean';
+}
+
+function isReaperTransport(value: unknown): value is ReaperTransportSnapshot {
+  return isRecord(value)
+    && typeof value.playing === 'boolean'
+    && typeof value.paused === 'boolean'
+    && typeof value.recording === 'boolean'
+    && typeof value.repeat === 'boolean'
+    && typeof value.position_str === 'string'
+    && typeof value.beats_str === 'string';
+}
+
+function isReaperMarker(value: unknown): value is ReaperMarkerSnapshot {
+  return isRecord(value)
+    && nonNegInt(value.id)
+    && typeof value.name === 'string'
+    && typeof value.position === 'number' && Number.isFinite(value.position)
+    && (value.color === null || typeof value.color === 'string');
+}
+
+function nonNegInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+}
+
+function finiteInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 }
 
 function parseWire(text: string): Record<string, unknown> | null {
