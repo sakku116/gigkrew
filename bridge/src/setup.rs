@@ -72,7 +72,7 @@ pub enum DawKind {
 pub fn daw_checklist(daw: DawKind) -> &'static str {
     match daw {
         DawKind::Reaper => {
-            "REAPER: Add DrivenByMoss MCU; set Main display = 7 characters and VU meters = Mackie. Set the Loopback Pair ports in opposite directions to GigKrew."
+            "REAPER (7.55+ for DrivenByMoss 26+): In Audio -> MIDI Inputs/Outputs, enable GigKrew-to-DAW input (unchecked from All MIDI Inputs) and DAW-to-GigKrew output (Do not send reset messages). In DrivenByMoss Mackie MCU Configuration, select those ports and set Display track names in 1st display = On, Main display = Mackie - 7 characters, and VU meters = On (Mackie)."
         }
         DawKind::Ableton => {
             "Ableton Live: In MIDI settings add a Mackie Control surface and select the Loopback Pair ports in opposite directions to GigKrew."

@@ -12,7 +12,7 @@ export interface MidiStatus {
 export const feedbackLoop = (input: string, output: string) => input !== '' && input === output;
 
 const dawGuides = {
-  REAPER: 'Add DrivenByMoss MCU. Set Main display = 7 characters and VU meters = Mackie. Choose the Loopback Pair ports opposite to GigKrew.',
+  REAPER: 'Requires REAPER 7.55+ for DrivenByMoss 26+. In Audio -> MIDI Inputs/Outputs, enable GigKrew-to-DAW input (unchecked from All MIDI Inputs) and DAW-to-GigKrew output (with Do not send reset messages). In DrivenByMoss Mackie MCU Configuration, set Display track names in 1st display = On, Main display = Mackie - 7 characters, and VU meters = On (Mackie).',
   Ableton: 'Add a Mackie Control surface in MIDI settings. Choose the Loopback Pair ports opposite to GigKrew.',
   Cubase: 'Add a Mackie Control device in Studio Setup. Choose the Loopback Pair ports opposite to GigKrew.',
   'Studio One': 'Add a Mackie Control device under External Devices. Choose the Loopback Pair ports opposite to GigKrew.',

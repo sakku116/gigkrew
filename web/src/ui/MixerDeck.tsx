@@ -156,50 +156,27 @@ export function MasterStrip({ level, disabled, locked, send }: Controls & { leve
   );
 }
 
-export function swipeHalf(dx: number, dy: number): number | null {
-  return Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5 ? (dx < 0 ? 1 : 0) : null;
-}
-
 export function MixerDeck({ snapshot, disabled, locked, send }: Controls & { snapshot: MixerSnapshot | null }) {
-  const [half, setHalf] = useState(0);
-  const swipe = useRef<{ x: number; y: number } | null>(null);
   const flipped = !!snapshot && snapshot.flip !== 'off';
   return (
-    <main class="mixer" aria-label="Mixer Deck" onPointerDown={event => {
-      if (event.pointerType !== 'touch' || (event.target as Element).closest('button, input, .vpot, .fader-control')) return;
-      swipe.current = { x: event.clientX, y: event.clientY };
-    }} onPointerUp={event => {
-      if (!swipe.current) return;
-      const dx = event.clientX - swipe.current.x;
-      const dy = event.clientY - swipe.current.y;
-      swipe.current = null;
-      const next = swipeHalf(dx, dy);
-      if (next !== null) setHalf(next);
-    }} onPointerCancel={() => { swipe.current = null; }}>
+    <main class="mixer" aria-label="Mixer Deck">
       <div class="deck-legend">
         <span class="legend-title">
           <span class="legend-mark" aria-hidden="true" />
           Mixer Deck
           {locked && <span class="legend-guard">Guard Mode</span>}
         </span>
-        <div class="strip-page" role="group" aria-label="Visible strips">
-          <button type="button" aria-pressed={half === 0} onClick={() => setHalf(0)}>01-04</button>
-          <button type="button" aria-pressed={half === 1} onClick={() => setHalf(1)}>05-08</button>
-        </div>
         <span class="legend-count">8 STRIPS <b>+</b> MASTER</span>
       </div>
       {flipped && <div class="detail-status" data-flipped="true" role="status">
         FLIP ACTIVE: {snapshot.assign_mode.send !== 'off' ? 'Send levels' : snapshot.assign_mode.plugin !== 'off' ? 'Plug-In parameters' : 'V-Pot targets'} on Strip Faders. Master unchanged.
       </div>}
-      <div class="deck" data-half={half} data-flipped={flipped} data-locked={locked}>
-        {[0, 1].map(group => (
-          <div class="strip-group" data-group={group} key={group}>
-            {Array.from({ length: STRIP_COUNT / 2 }, (_, i) => {
-              const index = group * (STRIP_COUNT / 2) + i;
-              return <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} locked={locked} send={send} flipped={flipped} key={index} />;
-            })}
-          </div>
-        ))}
+      <div class="deck" data-flipped={flipped} data-locked={locked}>
+        <div class="strip-rail" role="region" aria-label="Channel Strips">
+          {Array.from({ length: STRIP_COUNT }, (_, index) => (
+            <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} locked={locked} send={send} flipped={flipped} key={index} />
+          ))}
+        </div>
         <MasterStrip level={snapshot?.master} disabled={disabled} locked={locked} send={send} />
       </div>
     </main>

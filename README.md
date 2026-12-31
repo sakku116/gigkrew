@@ -126,15 +126,23 @@ cargo build --release --manifest-path bridge/Cargo.toml
 
 ## Live setup with REAPER
 
-Stock REAPER MCU does not expose plugin parameter editing, so GigKrew pairs with the free DrivenByMoss extension.
+Stock REAPER MCU does not expose plugin parameter editing, so GigKrew pairs with the free DrivenByMoss extension (DrivenByMoss 26+ requires REAPER 7.55+).
 
-1. Run `gigkrew setup --reaper` to check your MIDI ports, get Windows loopback instructions if needed, and optionally install the latest upstream DrivenByMoss into REAPER `UserPlugins` (or use `powershell -ExecutionPolicy Bypass -File .\scripts\setup-reaper.ps1` on Windows).
+1. Run `gigkrew setup --reaper` to check your MIDI ports, install loopMIDI on Windows if needed, and optionally install the latest upstream DrivenByMoss into REAPER `UserPlugins` (or use `powershell -ExecutionPolicy Bypass -File .\scripts\setup-reaper.ps1` on Windows).
 2. Create two separate virtual MIDI loopback ports on your DAW laptop (for example via loopMIDI or Windows MIDI Services Tools on Windows, or IAC Driver on macOS): `GigKrew-to-DAW` and `DAW-to-GigKrew`.
-3. In REAPER preferences under Control/OSC/web, add a DrivenByMoss Mackie MCU surface. Set its MIDI input to `GigKrew-to-DAW` and its MIDI output to `DAW-to-GigKrew`. Set **Main display** to **7 characters** and **VU meters** to **Mackie**.
-4. Run `gigkrew` without `--demo`, open the Surface, tap the MIDI badge in the top bar, and choose input `DAW-to-GigKrew` and output `GigKrew-to-DAW` (or pass `--midi-in DAW-to-GigKrew --midi-out GigKrew-to-DAW` at launch).
-5. Verify faders, meters, banking, sends, and transport at safe monitor levels before soundcheck.
+3. In REAPER preferences under **Audio -> MIDI Inputs** and **MIDI Outputs** (required by DrivenByMoss 26+):
+   - Enable `GigKrew-to-DAW` as a MIDI Input and uncheck **Include input in All MIDI Inputs** so control messages never trigger instrument or electronic drum tracks.
+   - Enable `DAW-to-GigKrew` as a MIDI Output and check **Do not send reset messages**.
+4. Under **Control/OSC/web**, add `DrivenByMoss4Reaper`, add a **Mackie MCU** controller, open **Configuration**, and set:
+   - **Midi Input 1:** `GigKrew-to-DAW`
+   - **Midi Output 1:** `DAW-to-GigKrew`
+   - **Display track names in 1st display:** `On`
+   - **Main display:** `Mackie - 7 characters`
+   - **VU meters:** `On` (`Mackie`)
+5. Run `gigkrew` without `--demo`, open the Surface, tap the MIDI badge in the top bar, and choose input `DAW-to-GigKrew` and output `GigKrew-to-DAW` (or pass `--midi-in DAW-to-GigKrew --midi-out GigKrew-to-DAW` at launch).
+6. Verify faders, track names, meters, banking, sends, and transport at safe monitor levels before soundcheck.
 
-Never select the same port name for both input and output, and never route the two virtual ports into each other. A MIDI feedback loop can flood the DAW. Keep these control-surface ports disabled under Audio -> MIDI Devices so control messages never trigger instrument or electronic drum tracks.
+Never select the same port name for both input and output, and never route the two virtual ports into each other. A MIDI feedback loop can flood the DAW.
 
 ## Using other DAWs
 

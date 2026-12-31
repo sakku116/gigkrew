@@ -47,10 +47,14 @@ if (-not $CheckOnly) {
     } finally { Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue }
 }
 Write-Host @'
-REAPER DrivenByMoss MCU checklist:
+REAPER DrivenByMoss MCU checklist (REAPER 7.55+ for DrivenByMoss 26+):
 - Create two Loopback Pair ports: GigKrew-to-DAW and DAW-to-GigKrew.
+- In REAPER Audio -> MIDI Inputs: enable GigKrew-to-DAW (uncheck Include in All MIDI Inputs).
+- In REAPER Audio -> MIDI Outputs: enable DAW-to-GigKrew (check Do not send reset messages).
+- In REAPER DrivenByMoss Mackie MCU Configuration:
+  - Midi Input 1 = GigKrew-to-DAW; Midi Output 1 = DAW-to-GigKrew
+  - Display track names in 1st display = On
+  - Main display = Mackie - 7 characters
+  - VU meters = On (Mackie)
 - In GigKrew: input = DAW-to-GigKrew; output = GigKrew-to-DAW.
-- In REAPER DrivenByMoss MCU: input = GigKrew-to-DAW; output = DAW-to-GigKrew.
-- Main display = 7 characters
-- VU meters = Mackie
 '@
