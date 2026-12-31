@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -11,6 +12,65 @@ use crate::protocol::{
     ReaperAction, ReaperMarkerSnapshot, ReaperMasterSnapshot, ReaperSendSnapshot, ReaperSnapshot,
     ReaperTrackSnapshot, ReaperTransportCommand,
 };
+
+pub const DEFAULT_REAPER_PORT: u16 = 8080;
+
+pub fn config_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let dir = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("GigKrew"));
+    #[cfg(target_os = "macos")]
+    let dir = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|p| p.join("Library/Application Support/GigKrew"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|p| p.join(".config"))
+        })
+        .map(|p| p.join("gigkrew"));
+    dir.map(|p| p.join("config.json"))
+}
+
+pub fn load_reaper_port_at(path: &Path) -> u16 {
+    std::fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
+        .and_then(|value| value.get("reaper_port")?.as_u64())
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(DEFAULT_REAPER_PORT)
+}
+
+pub fn load_reaper_port() -> u16 {
+    config_path()
+        .as_deref()
+        .map(load_reaper_port_at)
+        .unwrap_or(DEFAULT_REAPER_PORT)
+}
+
+pub fn save_reaper_port_at(path: &Path, port: u16) -> Result<(), String> {
+    if port == 0 {
+        return Err("REAPER port must be nonzero".into());
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, format!("{{\"reaper_port\":{port}}}")).map_err(|e| e.to_string())
+}
+
+pub fn save_reaper_port(port: u16) -> Result<(), String> {
+    save_reaper_port_at(
+        &config_path().ok_or("User config directory unavailable")?,
+        port,
+    )
+}
 
 const MAX_VOLUME: f64 = 3.9810717055;
 
@@ -372,7 +432,8 @@ impl ReaperClient {
         let client = self.clone();
         let cmd = cmd.to_owned();
         tokio::spawn(async move { client.run_fx_command_inner(&cmd).await })
-            .await.map_err(|e| e.to_string())?
+            .await
+            .map_err(|e| e.to_string())?
     }
     async fn run_fx_command_inner(&self, cmd: &str) -> Result<serde_json::Value, String> {
         let _guard = self.fx_lock.lock().await;
@@ -487,7 +548,12 @@ impl ReaperClient {
             for chunk in first.tracks.chunks(40) {
                 let commands = chunk
                     .iter()
-                    .map(|t| format!("GET/TRACK/{0}/I_FOLDERDEPTH;GET/TRACK/{0}/I_SPACER", t.index))
+                    .map(|t| {
+                        format!(
+                            "GET/TRACK/{0}/I_FOLDERDEPTH;GET/TRACK/{0}/I_SPACER",
+                            t.index
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(";");
                 if !commands.is_empty() {

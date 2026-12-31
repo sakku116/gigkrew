@@ -21,6 +21,102 @@ pub struct UpdateOptions {
     pub target_platform: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateAvailability {
+    UpToDate { current: String },
+    Available { current: String, latest: String },
+    ManagedByPackageManager { manager: String, command: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateOutcome {
+    pub previous: String,
+    pub installed: String,
+    pub restart_required: bool,
+}
+
+fn default_options(version: Option<&str>) -> Result<UpdateOptions, String> {
+    Ok(UpdateOptions {
+        check_only: false,
+        version: version.map(str::to_owned),
+        repo: "sakku116/gigkrew".into(),
+        api_base: std::env::var("GIGKREW_RELEASE_API_BASE")
+            .unwrap_or_else(|_| "https://api.github.com".into()),
+        github_token: std::env::var("GITHUB_TOKEN").ok(),
+        current_version: env!("CARGO_PKG_VERSION").into(),
+        current_exe: std::env::current_exe().map_err(|e| e.to_string())?,
+        target_platform: platform(std::env::consts::OS, std::env::consts::ARCH)
+            .map_err(|e| e.to_string())?
+            .into(),
+    })
+}
+
+pub fn check_update_default() -> Result<UpdateAvailability, String> {
+    check_update_with(&default_options(None)?)
+}
+
+pub fn apply_update_default(version: Option<&str>) -> Result<UpdateOutcome, String> {
+    apply_update_with(&default_options(version)?, |source, _| {
+        self_replace::self_replace(source).map_err(|e| Box::new(e) as Box<dyn Error + Send + Sync>)
+    })
+}
+
+pub fn check_update_with(options: &UpdateOptions) -> Result<UpdateAvailability, String> {
+    let resolved =
+        std::fs::canonicalize(&options.current_exe).unwrap_or_else(|_| options.current_exe.clone());
+    if let Some(command) = detect_package_manager(&resolved) {
+        return Ok(UpdateAvailability::ManagedByPackageManager {
+            manager: if command.starts_with("scoop") {
+                "scoop"
+            } else {
+                "homebrew"
+            }
+            .into(),
+            command: command.into(),
+        });
+    }
+    let current = parse_version(&options.current_version).map_err(|e| e.to_string())?;
+    let release = fetch_release(options).map_err(|e| e.to_string())?;
+    let latest = parse_version(&release.tag_name).map_err(|e| e.to_string())?;
+    if latest <= current {
+        Ok(UpdateAvailability::UpToDate {
+            current: options.current_version.clone(),
+        })
+    } else {
+        Ok(UpdateAvailability::Available {
+            current: options.current_version.clone(),
+            latest: release.tag_name,
+        })
+    }
+}
+
+pub fn apply_update_with<F>(options: &UpdateOptions, replace: F) -> Result<UpdateOutcome, String>
+where
+    F: FnOnce(&Path, &Path) -> UpdateResult<()>,
+{
+    let options = UpdateOptions {
+        check_only: false,
+        version: options.version.clone(),
+        repo: options.repo.clone(),
+        api_base: options.api_base.clone(),
+        github_token: options.github_token.clone(),
+        current_version: options.current_version.clone(),
+        current_exe: options.current_exe.clone(),
+        target_platform: options.target_platform.clone(),
+    };
+    let result = perform_update(&options, replace).map_err(|e| e.to_string())?;
+    let installed = if result.replaced {
+        result.tag
+    } else {
+        options.current_version.clone()
+    };
+    Ok(UpdateOutcome {
+        previous: options.current_version,
+        installed,
+        restart_required: result.replaced,
+    })
+}
+
 pub fn platform(os: &str, arch: &str) -> UpdateResult<&'static str> {
     match (os, arch) {
         ("windows", "x86_64") => Ok("windows-x86_64.zip"),
@@ -91,23 +187,13 @@ fn download(
     Ok(bytes)
 }
 
-/// Check for an update, or replace the executable using the supplied replacement operation.
-pub fn apply_update_to<F>(options: &UpdateOptions, replace: F) -> UpdateResult<String>
-where
-    F: FnOnce(&Path, &Path) -> UpdateResult<()>,
-{
-    let resolved_exe =
-        std::fs::canonicalize(&options.current_exe).unwrap_or_else(|_| options.current_exe.clone());
-    let manager = detect_package_manager(&resolved_exe);
-    if !options.check_only {
-        if let Some(command) = manager {
-            return Err(format!(
-                "This installation is managed by a package manager; run `{command}` instead"
-            )
-            .into());
-        }
-    }
-    let current = parse_version(&options.current_version)?;
+struct AppliedRelease {
+    tag: String,
+    replaced: bool,
+    available: bool,
+}
+
+fn fetch_release(options: &UpdateOptions) -> UpdateResult<Release> {
     if let Some(tag) = &options.version {
         parse_version(tag)?;
     }
@@ -136,15 +222,59 @@ where
         Some("application/vnd.github+json"),
         &options.current_version,
     )?)?;
-    let available = parse_version(&release.tag_name)?;
-    let note = manager
+    Ok(release)
+}
+
+/// Check for an update, or replace the executable using the supplied replacement operation.
+pub fn apply_update_to<F>(options: &UpdateOptions, replace: F) -> UpdateResult<String>
+where
+    F: FnOnce(&Path, &Path) -> UpdateResult<()>,
+{
+    let resolved =
+        std::fs::canonicalize(&options.current_exe).unwrap_or_else(|_| options.current_exe.clone());
+    let note = detect_package_manager(&resolved)
         .map(|command| format!(" (managed installation: {command})"))
         .unwrap_or_default();
+    let result = perform_update(options, replace)?;
+    Ok(if result.replaced {
+        format!("Updated to {}", result.tag)
+    } else if result.available {
+        format!("Update available: {}{note}", result.tag)
+    } else {
+        format!("Already up to date ({}){note}", result.tag)
+    })
+}
+
+fn perform_update<F>(options: &UpdateOptions, replace: F) -> UpdateResult<AppliedRelease>
+where
+    F: FnOnce(&Path, &Path) -> UpdateResult<()>,
+{
+    let resolved_exe =
+        std::fs::canonicalize(&options.current_exe).unwrap_or_else(|_| options.current_exe.clone());
+    if !options.check_only {
+        if let Some(command) = detect_package_manager(&resolved_exe) {
+            return Err(format!(
+                "This installation is managed by a package manager; run `{command}` instead"
+            )
+            .into());
+        }
+    }
+    let current = parse_version(&options.current_version)?;
+    let release = fetch_release(options)?;
+    let available = parse_version(&release.tag_name)?;
     if available <= current && options.version.is_none() || available == current {
-        return Ok(format!("Already up to date ({}){note}", release.tag_name));
+        return Ok(AppliedRelease {
+            tag: release.tag_name,
+            replaced: false,
+            available: false,
+        });
     }
     if options.check_only {
-        return Ok(format!("Update available: {}{note}", release.tag_name));
+        return Ok(AppliedRelease {
+            tag: release.tag_name,
+            replaced: false,
+            available: true,
+        });
     }
     let archive_name = format!("gigkrew-{}-{}", release.tag_name, options.target_platform);
     let download_asset = |name: &str| -> UpdateResult<Vec<u8>> {
@@ -153,7 +283,8 @@ where
             .iter()
             .find(|asset| asset.name == name)
             .ok_or_else(|| format!("Release asset missing: {name}"))?;
-        if let (Some(token), Some(api_url)) = (options.github_token.as_deref(), asset.url.as_deref())
+        if let (Some(token), Some(api_url)) =
+            (options.github_token.as_deref(), asset.url.as_deref())
         {
             download(
                 api_url,
@@ -162,7 +293,12 @@ where
                 &options.current_version,
             )
         } else {
-            download(&asset.browser_download_url, None, None, &options.current_version)
+            download(
+                &asset.browser_download_url,
+                None,
+                None,
+                &options.current_version,
+            )
         }
     };
     let sums = download_asset("SHA256SUMS.txt")?;
@@ -235,7 +371,11 @@ where
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755))?;
     }
     replace(temp.path(), &options.current_exe)?;
-    Ok(format!("Updated to {}", release.tag_name))
+    Ok(AppliedRelease {
+        tag: release.tag_name,
+        replaced: true,
+        available: true,
+    })
 }
 
 pub fn update(options: &UpdateOptions) -> UpdateResult<String> {

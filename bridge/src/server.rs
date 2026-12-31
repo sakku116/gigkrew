@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -142,6 +142,24 @@ pub fn render_qr(url: &str) -> Result<String, qrcode::types::QrError> {
 
 const SELECT_TIMEOUT_MS: u64 = 5_000;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LauncherTelemetry {
+    pub mode: BridgeMode,
+    pub reaper_url: Option<String>,
+    pub reaper_connected: bool,
+    pub track_count: usize,
+    pub fx_bridge_ready: bool,
+    pub connected_clients: usize,
+}
+
+struct ClientGuard(Arc<AtomicUsize>);
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub struct BridgeState {
     mixer: Mutex<ActiveMixer>,
     updates: watch::Sender<Updates>,
@@ -152,6 +170,7 @@ pub struct BridgeState {
     web_dir: PathBuf,
     started: Instant,
     next_client: AtomicU64,
+    connected_clients: Arc<AtomicUsize>,
     access_gate: Mutex<AccessGate>,
     reaper: Mutex<Option<(ReaperClient, ReaperSnapshot)>>,
     reaper_poll: tokio::sync::Notify,
@@ -252,6 +271,7 @@ impl BridgeState {
             web_dir,
             started: Instant::now(),
             next_client: AtomicU64::new(0),
+            connected_clients: Arc::new(AtomicUsize::new(0)),
             access_gate: Mutex::new(AccessGate::disabled()),
             reaper: Mutex::new(None),
             reaper_poll: tokio::sync::Notify::new(),
@@ -260,8 +280,19 @@ impl BridgeState {
         tokio::spawn(async move {
             loop {
                 let Some(state) = weak.upgrade() else { break };
+                let delay = if state
+                    .reaper
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|(_, snapshot)| snapshot.connected)
+                {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_secs(1)
+                };
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_millis(50)) => {},
+                    _ = tokio::time::sleep(delay) => {},
                     _ = state.reaper_poll.notified() => {},
                 }
                 let client = if state.selection.lock().unwrap().mode == BridgeMode::Reaper {
@@ -275,7 +306,21 @@ impl BridgeState {
                     None
                 };
                 if let Some(client) = client {
-                    let result = client.poll_snapshot().await;
+                    let was_connected =
+                        state
+                            .reaper
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_some_and(|(current, snapshot)| {
+                                current.same_session(&client) && snapshot.connected
+                            });
+                    let mut result = client.poll_snapshot().await;
+                    if !was_connected {
+                        if let Ok(snapshot) = &mut result {
+                            snapshot.fx_bridge_ready = client.ping_fx_bridge().await;
+                        }
+                    }
                     let _guard = state.switch_lock.lock().await;
                     let selection = state.selection.lock().unwrap();
                     if selection.mode != BridgeMode::Reaper {
@@ -291,6 +336,7 @@ impl BridgeState {
                             Err(_) => {
                                 let mut snapshot = snapshot.clone();
                                 snapshot.connected = false;
+                                snapshot.fx_bridge_ready = false;
                                 snapshot
                             }
                         };
@@ -333,6 +379,56 @@ impl BridgeState {
             }
         });
         state
+    }
+
+    pub fn connected_clients(&self) -> usize {
+        self.connected_clients.load(Ordering::Relaxed)
+    }
+
+    pub fn launcher_telemetry(&self) -> LauncherTelemetry {
+        let selection = self.selection.lock().unwrap();
+        let reaper = self.reaper.lock().unwrap();
+        let snapshot = reaper.as_ref().map(|(_, snapshot)| snapshot);
+        LauncherTelemetry {
+            mode: selection.mode,
+            reaper_url: snapshot.map(|s| s.url.clone()),
+            reaper_connected: snapshot.is_some_and(|s| s.connected),
+            track_count: snapshot.map_or(0, |s| s.tracks.len()),
+            fx_bridge_ready: snapshot.is_some_and(|s| s.fx_bridge_ready),
+            connected_clients: self.connected_clients(),
+        }
+    }
+
+    pub async fn connect_reaper_lazy(self: &Arc<Self>, url: &str) -> Result<(), String> {
+        let client = ReaperClient::new(url)?;
+        let snapshot = ReaperSnapshot {
+            url: client.url().to_owned(),
+            ..Default::default()
+        };
+        self.activate_reaper(client, snapshot).await;
+        Ok(())
+    }
+
+    async fn activate_reaper(self: &Arc<Self>, client: ReaperClient, snapshot: ReaperSnapshot) {
+        let _guard = self.switch_lock.lock().await;
+        self.release_all_touches();
+        let live = self.live.clone();
+        let incoming = live.subscribe();
+        live.disconnect();
+        self.activate(
+            BridgeMode::Reaper,
+            live,
+            incoming,
+            None,
+            None,
+            snapshot.connected,
+        );
+        *self.reaper.lock().unwrap() = Some((client, snapshot.clone()));
+        self.updates.send_replace(Updates {
+            snapshot: Arc::new(event_json(ServerEvent::ReaperSnapshot { snapshot })),
+            meters: None,
+        });
+        self.reaper_poll.notify_one();
     }
 
     pub fn with_access_gate(self: Arc<Self>, gate: AccessGate) -> Arc<Self> {
@@ -899,18 +995,7 @@ async fn connect_reaper(state: &Arc<BridgeState>, url: &str) -> Result<(), Strin
     let client = ReaperClient::new(url)?;
     let mut snapshot = client.poll_snapshot().await?;
     snapshot.fx_bridge_ready = client.ping_fx_bridge().await;
-    let _guard = state.switch_lock.lock().await;
-    state.release_all_touches();
-    let live = state.live.clone();
-    let incoming = live.subscribe();
-    live.disconnect();
-    state.activate(BridgeMode::Reaper, live, incoming, None, None, true);
-    *state.reaper.lock().unwrap() = Some((client, snapshot.clone()));
-    state.updates.send_replace(Updates {
-        snapshot: Arc::new(event_json(ServerEvent::ReaperSnapshot { snapshot })),
-        meters: None,
-    });
-    state.reaper_poll.notify_one();
+    state.activate_reaper(client, snapshot).await;
     Ok(())
 }
 
@@ -1207,7 +1292,8 @@ pub async fn serve(config: BridgeConfig) -> io::Result<()> {
     let state = BridgeState::new(config.mode, config.transport, config.web_dir)
         .with_access_gate(config.access_gate);
     if let Some(url) = config.reaper_url {
-        connect_reaper(&state, &url)
+        state
+            .connect_reaper_lazy(&url)
             .await
             .map_err(io::Error::other)?;
     }
@@ -1233,6 +1319,8 @@ async fn upgrade(State(state): State<Arc<BridgeState>>, ws: WebSocketUpgrade) ->
 }
 
 async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
+    state.connected_clients.fetch_add(1, Ordering::Relaxed);
+    let _client_guard = ClientGuard(state.connected_clients.clone());
     let client = state.next_client.fetch_add(1, Ordering::Relaxed);
     let mut updates = state.updates.subscribe();
     let (mut seen, initial) = {

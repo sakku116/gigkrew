@@ -360,3 +360,69 @@ async fn access_gate_protects_reaper_routes() {
         );
     }
 }
+
+#[test]
+fn reaper_port_config_round_trip_and_fallback() {
+    use gigkrew_bridge::reaper::{DEFAULT_REAPER_PORT, load_reaper_port_at, save_reaper_port_at};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nested/config.json");
+    assert_eq!(load_reaper_port_at(&path), DEFAULT_REAPER_PORT);
+    for invalid in [
+        "invalid",
+        r#"{"reaper_port":0}"#,
+        r#"{"reaper_port":65536}"#,
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, invalid).unwrap();
+        assert_eq!(load_reaper_port_at(&path), DEFAULT_REAPER_PORT);
+    }
+    assert!(save_reaper_port_at(&path, 0).is_err());
+    save_reaper_port_at(&path, 8123).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        r#"{"reaper_port":8123}"#
+    );
+    assert_eq!(load_reaper_port_at(&path), 8123);
+}
+
+#[tokio::test]
+async fn lazy_connection_recovers_when_reaper_starts() {
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = reserved.local_addr().unwrap();
+    let url = format!("http://{addr}");
+    let state = BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    );
+    state.connect_reaper_lazy(&url).await.unwrap();
+    let initial = state.launcher_telemetry();
+    assert_eq!(initial.mode, BridgeMode::Reaper);
+    assert_eq!(initial.reaper_url.as_deref(), Some(url.as_str()));
+    assert!(!initial.reaper_connected);
+    drop(reserved);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!state.launcher_telemetry().reaper_connected);
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(
+        axum::serve(
+            listener,
+            Router::new()
+                .route("/_/{*path}", get(mock))
+                .with_state(Mock::default()),
+        )
+        .into_future(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let telemetry = state.launcher_telemetry();
+            if telemetry.reaper_connected && telemetry.track_count > 0 && telemetry.fx_bridge_ready
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

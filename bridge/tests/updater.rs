@@ -264,3 +264,52 @@ async fn cli_arguments() {
     .await;
     output.unwrap();
 }
+
+#[tokio::test]
+async fn programmatic_updater_uses_offline_release_and_checksum() {
+    use gigkrew_bridge::updater::{UpdateAvailability, apply_update_with, check_update_with};
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("gigkrew");
+    std::fs::write(&target, b"old").unwrap();
+    let base = mock_server("linux-x86_64.tar.gz", false).await;
+    let target_clone = target.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut opt = options(base.clone(), &target_clone, "linux-x86_64.tar.gz");
+        assert_eq!(
+            check_update_with(&opt).unwrap(),
+            UpdateAvailability::Available {
+                current: "0.1.0".into(),
+                latest: "v0.2.0".into()
+            }
+        );
+        opt.current_version = "0.2.0".into();
+        assert_eq!(
+            check_update_with(&opt).unwrap(),
+            UpdateAvailability::UpToDate {
+                current: "0.2.0".into()
+            }
+        );
+        opt.current_exe = Path::new(r"C:\scoop\apps\gigkrew\gigkrew.exe").into();
+        assert_eq!(
+            check_update_with(&opt).unwrap(),
+            UpdateAvailability::ManagedByPackageManager {
+                manager: "scoop".into(),
+                command: "scoop update gigkrew".into()
+            }
+        );
+        assert!(apply_update_with(&opt, |_, _| panic!("must not replace")).is_err());
+        opt.current_exe = target_clone.clone();
+        opt.current_version = "0.1.0".into();
+        let outcome = apply_update_with(&opt, |source, target| {
+            std::fs::copy(source, target)?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(outcome.previous, "0.1.0");
+        assert_eq!(outcome.installed, "v0.2.0");
+        assert!(outcome.restart_required);
+        assert_eq!(std::fs::read(target_clone).unwrap(), CONTENT);
+    })
+    .await
+    .unwrap();
+}

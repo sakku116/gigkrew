@@ -875,3 +875,36 @@ async fn access_gate_protects_routes_and_accepts_pin_cookie_and_token() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn connected_client_count_tracks_websocket_lifetime() {
+    let state = BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    );
+    let router = build_router(state.clone());
+    assert_eq!(state.connected_clients(), 0);
+    let mut first = client(router.clone()).await;
+    snapshot(&mut first).await;
+    assert_eq!(state.connected_clients(), 1);
+    let mut second = client(router).await;
+    snapshot(&mut second).await;
+    assert_eq!(state.launcher_telemetry().connected_clients, 2);
+    first.send(Message::Close(None)).await.unwrap();
+    timeout(DEADLINE, async {
+        while state.connected_clients() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    second.send(Message::Close(None)).await.unwrap();
+    timeout(DEADLINE, async {
+        while state.connected_clients() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
