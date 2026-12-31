@@ -302,6 +302,11 @@ fn marker_mode_and_opt_prev_next_jump_setlist_markers() {
     let mut engine = MixerEngine::new(BridgeMode::Demo);
     drain(&mut engine, &mut rx);
 
+    // Select strip 1 before entering MarkerMode so exit proves prior track selection restores.
+    press(transport, &mut engine, ButtonId::Select { strip: 1 });
+    drain(&mut engine, &mut rx);
+    assert_eq!(engine.snapshot().strips[1].select, LedState::On);
+
     press(transport, &mut engine, ButtonId::MarkerMode);
     drain(&mut engine, &mut rx);
     let mk = engine.snapshot();
@@ -340,5 +345,6 @@ fn marker_mode_and_opt_prev_next_jump_setlist_markers() {
     assert_eq!(restored.transport.marker_mode, LedState::Off);
     assert_eq!(restored.assignment, "PN");
     assert_eq!(restored.strips[0].scribble_top, "DRUMS  ");
-    assert_eq!(restored.strips[0].select, LedState::On);
+    assert_eq!(restored.strips[1].select, LedState::On);
+    assert_eq!(restored.strips[3].select, LedState::Off);
 }
