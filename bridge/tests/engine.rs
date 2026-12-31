@@ -315,6 +315,148 @@ fn ring_feedback_decodes_all_modes_and_the_independent_center_led() {
 }
 
 #[test]
+fn transport_and_marker_note_bangs_led_states_and_opt_combos() {
+    let mut engine = MixerEngine::new(BridgeMode::Demo);
+    for (button, note) in [
+        (ButtonId::MarkerMode, 0x54),
+        (ButtonId::Rewind, 0x5B),
+        (ButtonId::FastForward, 0x5C),
+        (ButtonId::Stop, 0x5D),
+        (ButtonId::Play, 0x5E),
+        (ButtonId::Record, 0x5F),
+    ] {
+        assert_eq!(
+            engine
+                .apply_command(RigCommand::Button { button }, 0)
+                .frames,
+            vec![vec![0x90, note, 127], vec![0x90, note, 0]]
+        );
+        for (velocity, expected) in [
+            (1, LedState::Flash),
+            (127, LedState::On),
+            (0, LedState::Off),
+        ] {
+            assert!(engine.apply_midi(&[0x90, note, velocity], 0).state_changed);
+            let t = engine.snapshot().transport;
+            let actual = match button {
+                ButtonId::Rewind => t.rewind,
+                ButtonId::FastForward => t.fast_forward,
+                ButtonId::Stop => t.stop,
+                ButtonId::Play => t.play,
+                ButtonId::Record => t.record,
+                ButtonId::MarkerMode => t.marker_mode,
+                _ => unreachable!(),
+            };
+            assert_eq!(actual, expected);
+        }
+    }
+
+    assert_eq!(
+        engine
+            .apply_command(
+                RigCommand::Button {
+                    button: ButtonId::MarkerPrev
+                },
+                0
+            )
+            .frames,
+        vec![
+            vec![0x90, 0x47, 127],
+            vec![0x90, 0x5B, 127],
+            vec![0x90, 0x5B, 0],
+            vec![0x90, 0x47, 0],
+        ]
+    );
+    assert_eq!(
+        engine
+            .apply_command(
+                RigCommand::Button {
+                    button: ButtonId::MarkerNext
+                },
+                0
+            )
+            .frames,
+        vec![
+            vec![0x90, 0x47, 127],
+            vec![0x90, 0x5C, 127],
+            vec![0x90, 0x5C, 0],
+            vec![0x90, 0x47, 0],
+        ]
+    );
+}
+
+#[test]
+fn seven_segment_timecode_and_assignment_decode_on_channels_0_and_15() {
+    let encode_char = |ch: u8, dot: bool| -> u8 {
+        let raw = if ch >= 0x40 { ch - 0x40 } else { ch };
+        raw | if dot { 0x40 } else { 0 }
+    };
+
+    for status in [0xB0u8, 0xBFu8] {
+        let mut engine = MixerEngine::new(BridgeMode::Live);
+        // "001.01.00.000" across CC 0x49..=0x40 (leftmost -> rightmost)
+        let tc_digits = [
+            (0x49, b'0', false),
+            (0x48, b'0', false),
+            (0x47, b'1', true),
+            (0x46, b'0', false),
+            (0x45, b'1', true),
+            (0x44, b'0', false),
+            (0x43, b'0', true),
+            (0x42, b'0', false),
+            (0x41, b'0', false),
+            (0x40, b'0', false),
+        ];
+        for (cc, ch, dot) in tc_digits {
+            assert!(
+                engine
+                    .apply_midi(&[status, cc, encode_char(ch, dot)], 0)
+                    .state_changed
+            );
+        }
+        assert_eq!(engine.snapshot().timecode, "001.01.00.000");
+
+        // Verify MCU ASCII 0x00..=0x1F -> '@', 'A'..='Z' and 0x20..=0x3F -> ' ', '-', '0'..='9'
+        assert!(engine.apply_midi(&[status, 0x49, 0x00], 0).state_changed); // '@'
+        assert!(engine.apply_midi(&[status, 0x48, 0x01], 0).state_changed); // 'A'
+        assert!(engine.apply_midi(&[status, 0x47, 0x1A], 0).state_changed); // 'Z'
+        assert!(engine.apply_midi(&[status, 0x46, 0x2D], 0).state_changed); // '-'
+        assert!(engine.apply_midi(&[status, 0x45, 0x20], 0).state_changed); // ' '
+        assert_eq!(engine.snapshot().timecode, "@AZ- 00.000");
+
+        // Assignment CC 0x4B (left) and CC 0x4A (right), with and without dots
+        assert!(
+            engine
+                .apply_midi(&[status, 0x4B, encode_char(b'M', false)], 0)
+                .state_changed
+        );
+        assert!(
+            engine
+                .apply_midi(&[status, 0x4A, encode_char(b'K', false)], 0)
+                .state_changed
+        );
+        assert_eq!(engine.snapshot().assignment, "MK");
+        assert!(
+            engine
+                .apply_midi(&[status, 0x4B, encode_char(b'P', true)], 0)
+                .state_changed
+        );
+        assert!(
+            engine
+                .apply_midi(&[status, 0x4A, encode_char(b'N', false)], 0)
+                .state_changed
+        );
+        assert_eq!(engine.snapshot().assignment, "P.N");
+
+        // Other MIDI channels or out-of-range CC do not mutate state
+        assert!(!engine.apply_midi(&[0xB1, 0x49, 0x31], 0).state_changed);
+        assert!(!engine.apply_midi(&[status, 0x3F, 0x31], 0).state_changed);
+        assert!(!engine.apply_midi(&[status, 0x4C, 0x31], 0).state_changed);
+        assert!(!engine.apply_midi(&[status, 0x49, 128], 0).state_changed);
+    }
+}
+
+#[test]
 fn invalid_commands_and_malformed_frames_never_change_state() {
     let mut engine = MixerEngine::new(BridgeMode::Demo);
     let before = engine.snapshot();

@@ -28,6 +28,9 @@ it('rejects wrong versions, out-of-range commands and incomplete snapshots', () 
   expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, strips: [] } }))).toBeNull();
   const strips = event.snapshot!.strips.map(strip => ({ ...strip, vpot: { ...strip.vpot, value: 12 } }));
   expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, strips } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, timecode: 'short' } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, assignment: 'X' } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, transport: {} } }))).toBeNull();
 });
 
 it('rejects malformed meter arrays, including out-of-range peaks and non-boolean clips', () => {

@@ -14,7 +14,15 @@
     {"v":"v1","type":"select_press","strip":7,"pressed":true},
     {"v":"v1","type":"select_press","strip":7,"pressed":false},
     {"v":"v1","type":"vpot_turn","strip":7,"delta":-7},
-    {"v":"v1","type":"vpot_press","strip":7}
+    {"v":"v1","type":"vpot_press","strip":7},
+    {"v":"v1","type":"button","button":{"kind":"rewind"}},
+    {"v":"v1","type":"button","button":{"kind":"fast_forward"}},
+    {"v":"v1","type":"button","button":{"kind":"stop"}},
+    {"v":"v1","type":"button","button":{"kind":"play"}},
+    {"v":"v1","type":"button","button":{"kind":"record"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_mode"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_prev"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_next"}}
   ],
   "events": [
     {
@@ -33,7 +41,10 @@
           {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"single","value":0,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"}
         ],
         "master":{"position":12287,"db_tenths":0},
-        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"}
+        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"},
+        "transport":{"rewind":"off","fast_forward":"off","stop":"on","play":"off","record":"off","marker_mode":"off"},
+        "timecode":"001.01.00.000",
+        "assignment":"PN"
       }
     },
     {"v":"v1","type":"error","message":"Expected a v1 Rig Command"},

@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -24,6 +24,23 @@ const TRACKS: [&str; 16] = [
 ];
 const DRUMS: usize = 0;
 const ROOT_TRACKS: usize = 12;
+
+struct Marker {
+    name: &'static str,
+    bar_label: &'static str,
+    bar: u16,
+}
+
+const MARKERS: [Marker; STRIP_COUNT] = [
+    Marker { name: "1 Intro", bar_label: "BAR 001", bar: 1 },
+    Marker { name: "2Opener", bar_label: "BAR 017", bar: 17 },
+    Marker { name: "3Anthem", bar_label: "BAR 033", bar: 33 },
+    Marker { name: "4Ballad", bar_label: "BAR 049", bar: 49 },
+    Marker { name: "5 Solo ", bar_label: "BAR 065", bar: 65 },
+    Marker { name: "6Medley", bar_label: "BAR 081", bar: 81 },
+    Marker { name: "7Encore", bar_label: "BAR 097", bar: 97 },
+    Marker { name: "8 Outro", bar_label: "BAR 113", bar: 113 },
+];
 
 #[derive(Clone, Copy, Default)]
 struct TrackState {
@@ -60,6 +77,15 @@ struct DemoRig {
     select_held: [Option<Instant>; STRIP_COUNT],
     master: u16,
     connected: bool,
+    playing: bool,
+    recording: bool,
+    marker_mode: bool,
+    opt_held: bool,
+    bar: u16,
+    beat: u8,
+    subdiv: u8,
+    ticks: u16,
+    clock_generation: u64,
     subscribers: Vec<UnboundedSender<MidiFrame>>,
     meter_task: Option<JoinHandle<()>>,
 }
@@ -86,7 +112,16 @@ impl DemoRig {
         }
     }
 
+    fn active_marker(&self) -> usize {
+        MARKERS.iter().rposition(|m| m.bar <= self.bar).unwrap_or(0)
+    }
+
     fn lcd(&self) -> MidiFrame {
+        if self.marker_mode {
+            return mcu::lcd(std::array::from_fn(|i| {
+                (MARKERS[i].name, MARKERS[i].bar_label)
+            }));
+        }
         let labels = std::array::from_fn::<_, STRIP_COUNT, _>(|i| {
             self.track(i as u8)
                 .map_or_else(String::new, TrackState::pan_label)
@@ -95,6 +130,56 @@ impl DemoRig {
             let name = self.track_index(i as u8).map_or("", |index| TRACKS[index]);
             (name, labels[i].as_str())
         }))
+    }
+
+    fn select_frames(&self) -> Vec<MidiFrame> {
+        (0..MASTER_FADER)
+            .map(|strip| self.select_led(strip))
+            .collect()
+    }
+
+    fn assignment_frames(&self) -> Vec<MidiFrame> {
+        if self.marker_mode {
+            mcu::assignment_frames(b'M', b'K')
+        } else {
+            mcu::assignment_frames(b'P', b'N')
+        }
+    }
+
+    fn timecode_frames(&self) -> Vec<MidiFrame> {
+        let formatted = format!(
+            "{:03}.{:02}.{:02}.{:03}",
+            self.bar, self.beat, self.subdiv, self.ticks
+        );
+        mcu::timecode_frames(&formatted)
+    }
+
+    fn advance_clock(&mut self) {
+        self.ticks += 120;
+        if self.ticks >= 240 {
+            self.ticks -= 240;
+            self.subdiv += 1;
+            if self.subdiv >= 4 {
+                self.subdiv = 0;
+                self.beat += 1;
+                if self.beat > 4 {
+                    self.beat = 1;
+                    self.bar = if self.bar >= 999 { 1 } else { self.bar + 1 };
+                }
+            }
+        }
+    }
+
+    fn jump_to_bar(&mut self, bar: u16) -> Vec<MidiFrame> {
+        self.bar = bar;
+        self.beat = 1;
+        self.subdiv = 0;
+        self.ticks = 0;
+        let mut frames = self.timecode_frames();
+        if self.marker_mode {
+            frames.extend(self.select_frames());
+        }
+        frames
     }
 
     fn bank_frames(&self) -> Vec<MidiFrame> {
@@ -123,7 +208,15 @@ impl DemoRig {
             mcu::led(ButtonId::BankRight, has_right),
             mcu::led(ButtonId::ChannelLeft, has_left),
             mcu::led(ButtonId::ChannelRight, has_right),
+            mcu::led(ButtonId::Rewind, false),
+            mcu::led(ButtonId::FastForward, false),
+            mcu::led(ButtonId::Stop, !self.playing),
+            mcu::led(ButtonId::Play, self.playing),
+            mcu::led(ButtonId::Record, self.recording),
+            mcu::led(ButtonId::MarkerMode, self.marker_mode),
         ]);
+        frames.extend(self.assignment_frames());
+        frames.extend(self.timecode_frames());
         frames
     }
 
@@ -162,6 +255,10 @@ impl DemoRig {
                 (i16::from(pan) + i16::from(delta) * 5).clamp(-100, 100) as i8
             }),
             Some(Message::VpotPress { strip }) => self.pan(strip, |_| 0),
+            Some(Message::Opt { pressed }) => {
+                self.opt_held = pressed;
+                Vec::new()
+            }
             Some(Message::Note {
                 button: ButtonId::Select { strip },
                 velocity: 127,
@@ -173,6 +270,7 @@ impl DemoRig {
                 button: ButtonId::Select { strip },
                 velocity: 0,
             }) => match self.select_held[strip as usize].take() {
+                Some(_) if self.marker_mode => self.jump_to_bar(MARKERS[strip as usize].bar),
                 Some(at) if at.elapsed() >= SELECT_HOLD => {
                     if !self.in_drums {
                         return Vec::new();
@@ -201,10 +299,12 @@ impl DemoRig {
     }
 
     fn select_led(&self, strip: u8) -> MidiFrame {
-        mcu::led(
-            ButtonId::Select { strip },
-            self.selected.is_some() && self.selected == self.track_index(strip),
-        )
+        let on = if self.marker_mode {
+            strip as usize == self.active_marker()
+        } else {
+            self.selected.is_some() && self.selected == self.track_index(strip)
+        };
+        mcu::led(ButtonId::Select { strip }, on)
     }
 
     fn select(&mut self, strip: u8) -> Vec<MidiFrame> {
@@ -231,16 +331,23 @@ impl DemoRig {
         let start = self.root_start;
         let max_start = ROOT_TRACKS - STRIP_COUNT;
         match button {
-            ButtonId::BankLeft if !self.in_drums => {
+            ButtonId::BankLeft if !self.in_drums && !self.marker_mode => {
                 self.root_start = start.saturating_sub(STRIP_COUNT)
             }
-            ButtonId::BankRight if !self.in_drums => {
+            ButtonId::BankRight if !self.in_drums && !self.marker_mode => {
                 self.root_start = (start + STRIP_COUNT).min(max_start)
             }
-            ButtonId::ChannelLeft if !self.in_drums => self.root_start = start.saturating_sub(1),
-            ButtonId::ChannelRight if !self.in_drums => {
+            ButtonId::ChannelLeft if !self.in_drums && !self.marker_mode => {
+                self.root_start = start.saturating_sub(1)
+            }
+            ButtonId::ChannelRight if !self.in_drums && !self.marker_mode => {
                 self.root_start = (start + 1).min(max_start)
             }
+            ButtonId::BankLeft
+            | ButtonId::BankRight
+            | ButtonId::ChannelLeft
+            | ButtonId::ChannelRight => return Vec::new(),
+            ButtonId::Select { .. } => return Vec::new(),
             ButtonId::Rec { strip } | ButtonId::Solo { strip } | ButtonId::Mute { strip } => {
                 let Some(index) = self.track_index(strip) else {
                     return Vec::new();
@@ -258,7 +365,57 @@ impl DemoRig {
                 }
                 return frames;
             }
-            _ => {}
+            ButtonId::Play => {
+                self.playing = true;
+                return vec![
+                    mcu::led(ButtonId::Play, true),
+                    mcu::led(ButtonId::Stop, false),
+                ];
+            }
+            ButtonId::Stop => {
+                self.playing = false;
+                self.clock_generation += 1;
+                return vec![
+                    mcu::led(ButtonId::Play, false),
+                    mcu::led(ButtonId::Stop, true),
+                ];
+            }
+            ButtonId::Record => {
+                self.recording = !self.recording;
+                return vec![mcu::led(ButtonId::Record, self.recording)];
+            }
+            ButtonId::Rewind => {
+                let target_bar = if self.opt_held {
+                    let prev = MARKERS.iter().rposition(|m| m.bar < self.bar).unwrap_or(0);
+                    MARKERS[prev].bar
+                } else if self.beat > 1 || self.subdiv > 0 || self.ticks > 0 {
+                    self.bar
+                } else {
+                    self.bar.saturating_sub(1).max(1)
+                };
+                return self.jump_to_bar(target_bar);
+            }
+            ButtonId::FastForward => {
+                let target_bar = if self.opt_held {
+                    let next = MARKERS
+                        .iter()
+                        .position(|m| m.bar > self.bar)
+                        .unwrap_or(MARKERS.len() - 1);
+                    MARKERS[next].bar
+                } else {
+                    (self.bar + 1).min(999)
+                };
+                return self.jump_to_bar(target_bar);
+            }
+            ButtonId::MarkerMode => {
+                self.marker_mode = !self.marker_mode;
+                let mut frames = vec![mcu::led(ButtonId::MarkerMode, self.marker_mode)];
+                frames.extend(self.assignment_frames());
+                frames.push(self.lcd());
+                frames.extend(self.select_frames());
+                return frames;
+            }
+            ButtonId::MarkerPrev | ButtonId::MarkerNext => return Vec::new(),
         }
         if start == self.root_start {
             Vec::new()
@@ -283,9 +440,61 @@ impl Default for DemoRigAdapter {
             select_held: [None; STRIP_COUNT],
             master: 12_287,
             connected: true,
+            playing: false,
+            recording: false,
+            marker_mode: false,
+            opt_held: false,
+            bar: 1,
+            beat: 1,
+            subdiv: 0,
+            ticks: 0,
+            clock_generation: 0,
             subscribers: Vec::new(),
             meter_task: None,
         })))
+    }
+}
+
+fn spawn_clock(weak: Weak<Mutex<DemoRig>>, generation: u64) {
+    let tick = move || {
+        let Some(mutex) = weak.upgrade() else {
+            return false;
+        };
+        let mut rig = mutex.lock().unwrap();
+        if !rig.playing || !rig.connected || rig.clock_generation != generation {
+            return false;
+        }
+        let prev_marker = rig.active_marker();
+        rig.advance_clock();
+        for frame in rig.timecode_frames() {
+            publish(&mut rig.subscribers, frame);
+        }
+        if rig.marker_mode && rig.active_marker() != prev_marker {
+            for frame in rig.select_frames() {
+                publish(&mut rig.subscribers, frame);
+            }
+        }
+        true
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(100));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                if !tick() {
+                    break;
+                }
+            }
+        });
+    } else {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if !tick() {
+                break;
+            }
+        });
     }
 }
 
@@ -315,15 +524,29 @@ impl MidiTransport for DemoRigAdapter {
         let mut rig = self.0.lock().unwrap();
         rig.connected = false;
         rig.select_held.fill(None);
+        rig.playing = false;
+        rig.clock_generation += 1;
     }
 
     fn send(&self, frame: MidiFrame) -> Result<(), TransportError> {
-        let mut rig = self.0.lock().unwrap();
-        if !rig.connected {
-            return Err(TransportError::Disconnected);
-        }
-        for response in rig.respond(&frame) {
-            publish(&mut rig.subscribers, response);
+        let start_clock = {
+            let mut rig = self.0.lock().unwrap();
+            if !rig.connected {
+                return Err(TransportError::Disconnected);
+            }
+            let was_playing = rig.playing;
+            for response in rig.respond(&frame) {
+                publish(&mut rig.subscribers, response);
+            }
+            if !was_playing && rig.playing {
+                rig.clock_generation += 1;
+                Some(rig.clock_generation)
+            } else {
+                None
+            }
+        };
+        if let Some(generation) = start_clock {
+            spawn_clock(Arc::downgrade(&self.0), generation);
         }
         Ok(())
     }
