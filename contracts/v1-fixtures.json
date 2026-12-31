@@ -10,7 +10,11 @@
     {"v":"v1","type":"button","button":{"kind":"bank_left"}},
     {"v":"v1","type":"button","button":{"kind":"bank_right"}},
     {"v":"v1","type":"button","button":{"kind":"channel_left"}},
-    {"v":"v1","type":"button","button":{"kind":"channel_right"}}
+    {"v":"v1","type":"button","button":{"kind":"channel_right"}},
+    {"v":"v1","type":"select_press","strip":7,"pressed":true},
+    {"v":"v1","type":"select_press","strip":7,"pressed":false},
+    {"v":"v1","type":"vpot_turn","strip":7,"delta":-7},
+    {"v":"v1","type":"vpot_press","strip":7}
   ],
   "events": [
     {
@@ -19,19 +23,23 @@
       "snapshot":{
         "mode":"demo",
         "strips":[
-          {"scribble_top":"Kick   ","scribble_bottom":"DRUMS  ","fader":{"position":12287,"db_tenths":0},"rec":"off","solo":"off","mute":"off","select":"on"},
-          {"scribble_top":"Snare  ","scribble_bottom":"DRUMS  ","fader":{"position":0,"db_tenths":null},"rec":"on","solo":"off","mute":"on","select":"off"},
-          {"scribble_top":"OH     ","scribble_bottom":"DRUMS  ","fader":{"position":16383,"db_tenths":100},"rec":"flash","solo":"on","mute":"off","select":"off"},
-          {"scribble_top":"Bass   ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"flash","mute":"off","select":"off"},
-          {"scribble_top":"Gtr L  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
-          {"scribble_top":"Gtr R  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
-          {"scribble_top":"Keys   ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"},
-          {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"}
+          {"scribble_top":"Kick   ","scribble_bottom":"C      ","fader":{"position":12287,"db_tenths":0},"meter":{"peak":9,"clip":false},"vpot":{"mode":"boost_cut","value":6,"center_led":true},"rec":"off","solo":"off","mute":"off","select":"on"},
+          {"scribble_top":"Snare  ","scribble_bottom":"L35    ","fader":{"position":0,"db_tenths":null},"meter":{"peak":0,"clip":false},"vpot":{"mode":"boost_cut","value":4,"center_led":false},"rec":"on","solo":"off","mute":"on","select":"off"},
+          {"scribble_top":"OH     ","scribble_bottom":"R40    ","fader":{"position":16383,"db_tenths":100},"meter":{"peak":12,"clip":true},"vpot":{"mode":"single","value":8,"center_led":false},"rec":"flash","solo":"on","mute":"off","select":"off"},
+          {"scribble_top":"Bass   ","scribble_bottom":"C      ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":3,"clip":false},"vpot":{"mode":"wrap","value":3,"center_led":false},"rec":"off","solo":"flash","mute":"off","select":"off"},
+          {"scribble_top":"Gtr L  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"spread","value":2,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"Gtr R  ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"single","value":0,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"Keys   ","scribble_bottom":"BAND   ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"single","value":0,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"},
+          {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"meter":{"peak":0,"clip":false},"vpot":{"mode":"single","value":0,"center_led":false},"rec":"off","solo":"off","mute":"off","select":"off"}
         ],
         "master":{"position":12287,"db_tenths":0},
         "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"}
       }
     },
-    {"v":"v1","type":"error","message":"Expected a v1 Rig Command"}
+    {"v":"v1","type":"error","message":"Expected a v1 Rig Command"},
+    {"v":"v1","type":"meters","meters":[
+      {"peak":11,"clip":true},{"peak":0,"clip":false},{"peak":2,"clip":false},{"peak":5,"clip":false},
+      {"peak":0,"clip":false},{"peak":0,"clip":false},{"peak":0,"clip":false},{"peak":0,"clip":false}
+    ]}
   ]
 }

@@ -1,13 +1,15 @@
 use crate::{
     protocol::{
-        BridgeMode, ButtonId, FADER_MAX, FaderSnapshot, LedState, MASTER_FADER, MixerSnapshot,
-        NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot,
+        BridgeMode, ButtonId, FADER_MAX, FaderSnapshot, LedState, MASTER_FADER, MeterSnapshot,
+        MixerSnapshot, NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot, VpotRingMode,
+        VpotSnapshot,
     },
     transport::MidiFrame,
 };
 
 const FADER_COUNT: usize = STRIP_COUNT + 1;
 const TOUCH_TIMEOUT_MS: u64 = 5_000;
+const METER_DECAY_MS: u64 = 300;
 const CELL_WIDTH: usize = 7;
 const ROW_WIDTH: usize = STRIP_COUNT * CELL_WIDTH;
 const LCD_WIDTH: usize = 2 * ROW_WIDTH;
@@ -32,6 +34,9 @@ pub struct MixerEngine {
     touches: [Option<u64>; FADER_COUNT],
     lcd: [u8; LCD_WIDTH],
     leds: [LedState; 0x32],
+    meters: [MeterSnapshot; STRIP_COUNT],
+    peak_at: [u64; STRIP_COUNT],
+    vpots: [VpotSnapshot; STRIP_COUNT],
 }
 
 impl MixerEngine {
@@ -42,6 +47,9 @@ impl MixerEngine {
             touches: [None; FADER_COUNT],
             lcd: [b' '; LCD_WIDTH],
             leds: [LedState::Off; 0x32],
+            meters: [MeterSnapshot::default(); STRIP_COUNT],
+            peak_at: [0; STRIP_COUNT],
+            vpots: [VpotSnapshot::default(); STRIP_COUNT],
         }
     }
 
@@ -67,6 +75,25 @@ impl MixerEngine {
                 }
                 changed
             }
+            Some(Message::Meter { strip, level }) => {
+                let strip = strip as usize;
+                let meter = &mut self.meters[strip];
+                let meter_changed = match level {
+                    0..=12 => {
+                        self.peak_at[strip] = now_ms;
+                        replace(&mut meter.peak, level)
+                    }
+                    0x0E | 0x0F => replace(&mut meter.clip, level == 0x0E),
+                    _ => false,
+                };
+                return MidiEffect {
+                    meter_changed,
+                    ..MidiEffect::default()
+                };
+            }
+            Some(Message::VpotRing { strip, ring }) => {
+                replace(&mut self.vpots[strip as usize], ring)
+            }
             Some(Message::Note { button, velocity }) => {
                 let led = match velocity {
                     0 => LedState::Off,
@@ -86,13 +113,10 @@ impl MixerEngine {
     }
 
     pub fn apply_command(&mut self, cmd: RigCommand, now_ms: u64) -> CommandEffect {
-        match cmd {
+        let frames = match cmd {
             RigCommand::FaderTouch { fader, touched } if fader <= MASTER_FADER => {
                 self.touches[fader as usize] = touched.then_some(now_ms);
-                CommandEffect {
-                    state_changed: false,
-                    frames: vec![mcu::touch(fader, touched)],
-                }
+                vec![mcu::touch(fader, touched)]
             }
             RigCommand::FaderMove { fader, position }
                 if fader <= MASTER_FADER && position <= FADER_MAX =>
@@ -100,19 +124,27 @@ impl MixerEngine {
                 if self.touch_active(fader, now_ms) {
                     self.touches[fader as usize] = Some(now_ms);
                 }
-                CommandEffect {
+                return CommandEffect {
                     state_changed: replace(&mut self.positions[fader as usize], position),
                     frames: vec![mcu::fader(fader, position)],
-                }
+                };
             }
-            RigCommand::Button { button } => match mcu::note(button) {
-                Some(note) => CommandEffect {
-                    state_changed: false,
-                    frames: vec![mcu::note_frame(note, 127), mcu::note_frame(note, 0)],
-                },
-                None => CommandEffect::default(),
-            },
-            _ => CommandEffect::default(),
+            RigCommand::Button { button } => mcu::note(button).map_or_else(Vec::new, mcu::bang),
+            RigCommand::SelectPress { strip, pressed } if strip < MASTER_FADER => {
+                vec![mcu::note_frame(
+                    mcu::note(ButtonId::Select { strip }).unwrap(),
+                    if pressed { 127 } else { 0 },
+                )]
+            }
+            RigCommand::VpotTurn { strip, delta } if strip < MASTER_FADER && delta != 0 => {
+                vec![mcu::vpot_turn(strip, delta)]
+            }
+            RigCommand::VpotPress { strip } if strip < MASTER_FADER => mcu::bang(0x20 + strip),
+            _ => Vec::new(),
+        };
+        CommandEffect {
+            frames,
+            state_changed: false,
         }
     }
 
@@ -123,7 +155,18 @@ impl MixerEngine {
                 expired |= self.touches[fader as usize].take().is_some();
             }
         }
-        expired
+        let mut meter_changed = false;
+        for (meter, at) in self.meters.iter_mut().zip(&mut self.peak_at) {
+            let steps = (now_ms.saturating_sub(*at) / METER_DECAY_MS).min(u64::from(meter.peak));
+            meter.peak -= steps as u8;
+            *at += steps * METER_DECAY_MS;
+            meter_changed |= steps > 0;
+        }
+        expired || meter_changed
+    }
+
+    pub(crate) fn meters(&self) -> [MeterSnapshot; STRIP_COUNT] {
+        self.meters
     }
 
     pub(crate) fn touch_active(&self, fader: u8, now_ms: u64) -> bool {
@@ -142,6 +185,8 @@ impl MixerEngine {
                     scribble_top: text(i * CELL_WIDTH),
                     scribble_bottom: text(ROW_WIDTH + i * CELL_WIDTH),
                     fader: level(self.positions[i]),
+                    meter: self.meters[i],
+                    vpot: self.vpots[i],
                     rec: led(ButtonId::Rec { strip }),
                     solo: led(ButtonId::Solo { strip }),
                     mute: led(ButtonId::Mute { strip }),
@@ -246,6 +291,10 @@ pub(crate) mod mcu {
         Fader { fader: u8, position: u16 },
         Touch { fader: u8, touched: bool },
         Note { button: ButtonId, velocity: u8 },
+        Meter { strip: u8, level: u8 },
+        VpotTurn { strip: u8, delta: i8 },
+        VpotPress { strip: u8 },
+        VpotRing { strip: u8, ring: VpotSnapshot },
         Lcd { offset: u8, text: &'a [u8] },
     }
 
@@ -259,6 +308,37 @@ pub(crate) mod mcu {
                 fader: note - 0x68,
                 touched: *velocity == 127,
             }),
+            [0xD0, data @ 0..=127] => Some(Message::Meter {
+                strip: data >> 4,
+                level: data & 0x0F,
+            }),
+            [0xB0, cc @ 0x10..=0x17, value @ 0..=127] => {
+                let magnitude = (value & 0x3F) as i8;
+                Some(Message::VpotTurn {
+                    strip: cc - 0x10,
+                    delta: if value & 0x40 == 0 {
+                        magnitude
+                    } else {
+                        -magnitude
+                    },
+                })
+            }
+            [0xB0, cc @ 0x30..=0x37, value @ 0..=127] if value & 0x0F <= 11 => {
+                Some(Message::VpotRing {
+                    strip: cc - 0x30,
+                    ring: VpotSnapshot {
+                        mode: match (value >> 4) & 0x03 {
+                            0 => VpotRingMode::Single,
+                            1 => VpotRingMode::BoostCut,
+                            2 => VpotRingMode::Wrap,
+                            _ => VpotRingMode::Spread,
+                        },
+                        value: value & 0x0F,
+                        center_led: value & 0x40 != 0,
+                    },
+                })
+            }
+            [0x90, note @ 0x20..=0x27, 127] => Some(Message::VpotPress { strip: note - 0x20 }),
             [0x90, note, velocity @ 0..=127] => Some(Message::Note {
                 button: match *note {
                     0x00..=0x07 => ButtonId::Rec { strip: *note },
@@ -297,6 +377,32 @@ pub(crate) mod mcu {
         vec![0xE0 + fader, (position & 0x7F) as u8, (position >> 7) as u8]
     }
 
+    pub(crate) fn meter(strip: u8, level: u8) -> MidiFrame {
+        vec![0xD0, (strip << 4) | level]
+    }
+
+    pub(super) fn vpot_turn(strip: u8, delta: i8) -> MidiFrame {
+        vec![
+            0xB0,
+            0x10 + strip,
+            (if delta < 0 { 0x40 } else { 0 }) | delta.unsigned_abs().min(15),
+        ]
+    }
+
+    pub(crate) fn vpot_ring(strip: u8, ring: VpotSnapshot) -> MidiFrame {
+        let mode = match ring.mode {
+            VpotRingMode::Single => 0,
+            VpotRingMode::BoostCut => 1,
+            VpotRingMode::Wrap => 2,
+            VpotRingMode::Spread => 3,
+        };
+        vec![
+            0xB0,
+            0x30 + strip,
+            (u8::from(ring.center_led) << 6) | (mode << 4) | ring.value,
+        ]
+    }
+
     pub(crate) fn touch(fader: u8, touched: bool) -> MidiFrame {
         note_frame(0x68 + fader, if touched { 127 } else { 0 })
     }
@@ -317,6 +423,10 @@ pub(crate) mod mcu {
 
     pub(crate) fn note_frame(note: u8, velocity: u8) -> MidiFrame {
         vec![0x90, note, velocity]
+    }
+
+    pub(crate) fn bang(note: u8) -> Vec<MidiFrame> {
+        vec![note_frame(note, 127), note_frame(note, 0)]
     }
 
     pub(crate) fn led(button: ButtonId, on: bool) -> MidiFrame {

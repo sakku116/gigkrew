@@ -107,7 +107,7 @@ export class RigConnection {
       return;
     }
 
-    // A release or a Bank/Channel bang must follow any in-flight moves on the old target.
+    // A release or navigation command must follow any in-flight moves on the old target.
     this.flushMoves();
     if (this.state.status !== 'connected') return;
     if (command.type === 'fader_touch') {
@@ -140,6 +140,14 @@ export class RigConnection {
     }
     if (event.type === 'error') {
       this.update({ error: event.message });
+      return;
+    }
+    if (event.type === 'meters') {
+      const { snapshot } = this.state;
+      if (snapshot) {
+        const strips = snapshot.strips.map((strip, index) => ({ ...strip, meter: event.meters[index] }));
+        this.update({ snapshot: { ...snapshot, strips } });
+      }
       return;
     }
     const snapshot = event.snapshot;

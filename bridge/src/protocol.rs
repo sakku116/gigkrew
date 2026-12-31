@@ -37,13 +37,23 @@ pub enum RigCommand {
     FaderTouch { fader: u8, touched: bool },
     FaderMove { fader: u8, position: u16 },
     Button { button: ButtonId },
+    SelectPress { strip: u8, pressed: bool },
+    VpotTurn { strip: u8, delta: i8 },
+    VpotPress { strip: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
-    Snapshot { snapshot: Box<MixerSnapshot> },
-    Error { message: String },
+    Snapshot {
+        snapshot: Box<MixerSnapshot>,
+    },
+    Meters {
+        meters: [MeterSnapshot; STRIP_COUNT],
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,10 +69,35 @@ pub struct StripSnapshot {
     pub scribble_top: String,
     pub scribble_bottom: String,
     pub fader: FaderSnapshot,
+    pub meter: MeterSnapshot,
+    pub vpot: VpotSnapshot,
     pub rec: LedState,
     pub solo: LedState,
     pub mute: LedState,
     pub select: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeterSnapshot {
+    pub peak: u8,
+    pub clip: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpotSnapshot {
+    pub mode: VpotRingMode,
+    pub value: u8,
+    pub center_led: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VpotRingMode {
+    #[default]
+    Single,
+    BoostCut,
+    Wrap,
+    Spread,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

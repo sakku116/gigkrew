@@ -98,6 +98,27 @@ describe('RigConnection', () => {
     expect(test.latest.snapshot?.strips[0].fader).toEqual({ position: 1_000, db_tenths: -552 });
   });
 
+  it('patches meters without replacing the mixer state or clearing a held fader', () => {
+    const test = setup();
+    const meters = fixtures.events[2];
+    const feedback = JSON.stringify(meters);
+    test.adapter.latest.handlers.message(feedback);
+    expect(test.latest.snapshot).toBeNull();
+    test.open();
+    test.rig.send(touch(0, true));
+    test.rig.send(move(0, 7_000));
+    test.frame();
+    test.adapter.latest.handlers.message(feedback);
+    const strips = test.latest.snapshot?.strips;
+    expect(strips?.map(strip => strip.meter)).toEqual(meters.meters);
+    expect(strips?.[0]).toEqual({ ...seed.strips[0], meter: meters.meters![0],
+      fader: { ...seed.strips[0].fader, position: 7_000 } });
+    expect(test.latest.snapshot?.master).toEqual(seed.master);
+    test.rig.send(touch(0, false));
+    expect(test.commands).toEqual([touch(0, true), move(0, 7_000), touch(0, false)]);
+    expect(test.latest.snapshot?.strips[0].fader.position).toBe(7_000);
+  });
+
   it('refreshes a stationary touch only for as long as the finger holds the fader', () => {
     vi.useFakeTimers();
     try {
