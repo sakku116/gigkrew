@@ -148,6 +148,26 @@ async fn command(ws: &mut WebSocketStream<DuplexStream>, command: RigCommand) {
 }
 
 #[tokio::test]
+async fn launcher_shutdown_disconnects_clients_and_allows_reconnect() {
+    let state = BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    );
+    let router = build_router(state.clone());
+    let mut ws = client(router.clone()).await;
+    snapshot(&mut ws).await;
+    assert_eq!(state.connected_clients(), 1);
+    state.disconnect_clients();
+    let closed = timeout(DEADLINE, ws.next()).await.unwrap();
+    assert!(closed.is_none() || closed.unwrap().is_err());
+    assert_eq!(state.connected_clients(), 0);
+    let mut next = client(router).await;
+    snapshot(&mut next).await;
+    assert_eq!(state.connected_clients(), 1);
+}
+
+#[tokio::test]
 async fn connects_with_the_latest_full_snapshot() {
     let (router, _) = fake_bridge();
     let mut ws = client(router.clone()).await;

@@ -7,7 +7,7 @@ Domain terms follow [GLOSSARY.md](GLOSSARY.md).
 ## Design goals
 
 1. Live-audio safety first: keep memory use small, avoid garbage-collector pauses on the DAW laptop, run MIDI output off the async runtime, and require no internet connection.
-2. Universal DAW support: speak standard MCU with defensive parsing (SysEx device IDs `0x10`, `0x14`, and `0x15`, full challenge-response handshake, and 7-segment CC on both channel 0 and channel 15) rather than DAW-specific hacks.
+2. REAPER-first experience with optional universal MCU: REAPER Native is the primary, live-tested path over REAPER's built-in HTTP interface. Standard MCU over virtual MIDI (`0x10`, `0x14`, `0x15`, full handshake, 7-segment CC on ch 0 and 15) remains available as a secondary, untested option for other DAWs.
 3. Minimal seams: introduce an abstraction seam only where at least two real adapters vary (OS MIDI hardware, Demo Rig, and test doubles).
 4. Interface as the test surface: verify MCU codecs, touch echo suppression, meter decay, auth, reconnect backoff, and Guard Mode through each module's public interface.
 
@@ -24,6 +24,8 @@ flowchart TB
         end
         Engine["MixerEngine<br/>Pure synchronous MCU codec,<br/>LCD buffer, handshake, meters,<br/>authoritative Mixer Snapshot"]
         Server["BridgeServer<br/>Axum HTTP/WS, embedded PWA,<br/>Access Gate, REAPER + MIDI APIs,<br/>LAN QR"]
+        Launcher["Desktop Launcher<br/>Native GUI and system tray"]
+        Launcher --> Server
 
         Reaper <-->|"Localhost HTTP /_/"| ReaperClient
         ReaperClient <--> Server
@@ -47,6 +49,10 @@ flowchart TB
 ```
 
 ## Deep modules and seams
+
+### Desktop Launcher (Rust, native UI)
+
+The launcher starts the Bridge and lazy REAPER connection on a background Tokio runtime. It shows an Access Gate QR and PIN, status, and explicit server controls. Closing the window hides it to the system tray when available; tray Quit shuts down the server. The window repaints periodically only while visible, and update checks happen only on request. Explicit CLI mode flags, `--headless`, `setup`, and `update` bypass the launcher.
 
 ### 1. `MidiTransport` (Rust, Seam 1)
 
@@ -87,7 +93,7 @@ Protocol details encapsulated here:
 
 Drives the primary REAPER Native experience over REAPER's built-in localhost Web Interface (`/_/`) without virtual MIDI drivers.
 
-- Polls `TRANSPORT;TRACK;MARKER` at 20 Hz plus cached `GET/TRACK/{i}/I_FOLDERDEPTH` queries to compute nested `folder_depth` and `parent_index` for every track in exact project order (`1..=N`) alongside Master (`0`).
+- Polls `TRANSPORT;TRACK;MARKER` at 20 Hz plus cached `GET/TRACK/{i}/I_FOLDERDEPTH` and `GET/TRACK/{i}/I_SPACER` queries to compute nested `folder_depth`, `parent_index`, and visual spacer gaps for every track in exact project order (`1..=N`) alongside Master (`0`).
 - Maps REAPER's quartic volume taper (`norm = (vol / 3.9810717055)^0.25`) to `0..1` fader positions (`0.70794576` = `0.0 dB` unity) and absolute `-1..+1` `D_PAN` values.
 - Runs serialized ExtState RPC calls against `Scripts/GigKrew/gigkrew_fx.lua` (installed via `gigkrew setup --reaper-native`) for per-track plugin listing, bypass toggling, parameter listing, and live parameter editing with REAPER-formatted display values.
 - Exposes per-track sends (`GET /api/reaper/tracks/{track}/sends` and `POST /api/reaper/tracks/{track}/sends/{send}`).
@@ -123,7 +129,7 @@ Adapters:
 
 Pure touch UI driven by `RigConnection` snapshots and local `GuardMode` state (`web/src/guard.ts`). No raw MIDI bytes or REAPER wire strings exist in the browser.
 
-- **REAPER Native mode (`ReaperDeck` + `TrackInspector`)**: renders Master sticky on the left and all project tracks (`1..=N`) left-to-right in one horizontal scroll rail, with tall dB-scaled faders (double-tap `0.0 dB` unity snap), bipolar `L / C / R` pan sliders (tap badge or double-tap Center reset), native track colors, folder collapse/expand toggles with hidden-track counts, stepped left-edge child indentation connectors, and a per-track slide-over `TrackInspector` for FX plugins (bypass, search, live parameter sliders) and Sends (mute, level, pan).
+- **REAPER Native mode (`ReaperDeck` + `TrackInspector`)**: adapts across three layouts: desktop console (Master sticky on the left, all tracks `1..=N` left-to-right with dB-scaled vertical faders, bipolar `L / C / R` pan, header-only track colors, `I_SPACER` empty gaps, blank-space folder indentation, icon-chevron collapse), phone landscape (1-line stretched headers, full-height vertical faders, floating `GK` top-panel toggle, tap track name for quick actions + FX/Sends), and phone portrait (full-width horizontal faders, sticky bottom Master, floating `GK` toggle, tap track name for inline action tray). `TrackInspector` handles per-track FX plugins (bypass, search, live parameter sliders) and Sends (mute, level, pan). Markers controls are hidden in REAPER mode to keep stage navigation focused.
 - **MCU / Demo mode (`MixerDeck` + `DetailOverlay`)**: renders 8 Strips and the Master Fader with horizontal scroll on narrow screens, plus `DetailOverlay` for Plug-In parameters and Sends-on-Faders.
 - `MarkerDrawer` displays full named REAPER project markers (with color dots and timestamps) in REAPER mode, or MCU Scribble Strip markers in MCU/Demo mode.
 - `SetupModal` puts REAPER Native connection and FX helper diagnostics first, with MIDI/MCU port selection, DAW checklists, and Demo Rig below.
@@ -145,7 +151,8 @@ Bridge and Surface exchange versioned JSON objects (`"v": "v1"`). Both Rust (`br
 | Path | Role |
 | --- | --- |
 | `contracts/v1-fixtures.json` | Shared Rust/TypeScript wire contract fixtures |
-| `bridge/src/main.rs` | CLI parsing (`--reaper`, `--demo`, `setup`, `update`) and server startup |
+| `bridge/src/main.rs` | CLI parsing, launcher dispatch, and headless server startup |
+| `bridge/src/launcher.rs` | Native launcher, system tray, Bridge lifecycle, and opt-in updater |
 | `bridge/src/protocol.rs` | `v1` JSON wire types for REAPER Native and MCU |
 | `bridge/src/reaper.rs` | `ReaperClient`, HTTP parser, folder depth calculation, Sends, and FX Lua RPC |
 | `bridge/assets/gigkrew_fx.lua` | REAPER Lua helper script installed by `gigkrew setup --reaper-native` |

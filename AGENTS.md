@@ -1,6 +1,6 @@
 # GigKrew
 
-Universal mobile DAW remote and live mixing companion for crewless touring bands.
+Mobile REAPER remote and live mixing companion for bands.
 
 ## Architecture and domain docs
 

@@ -1,4 +1,6 @@
-use std::{error::Error, io, path::PathBuf, sync::Arc};
+mod launcher;
+
+use std::{error::Error, io, net::IpAddr, path::PathBuf, sync::Arc};
 
 use clap::{Parser, Subcommand};
 use gigkrew_bridge::{
@@ -14,6 +16,15 @@ use gigkrew_bridge::{
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Open the native Desktop Launcher.
+    #[arg(long)]
+    gui: bool,
+    /// Run the Bridge without a window.
+    #[arg(long)]
+    headless: bool,
+    /// Bind the headless server to this IP address.
+    #[arg(long)]
+    host: Option<IpAddr>,
     /// Start the built-in Demo Rig.
     #[arg(long, conflicts_with_all = ["midi_in", "midi_out"])]
     demo: bool,
@@ -63,9 +74,43 @@ enum Command {
     },
 }
 
+fn should_launch_gui(args: &Args) -> bool {
+    args.command.is_none()
+        && !args.headless
+        && !args.demo
+        && args.reaper.is_none()
+        && args.midi_in.is_none()
+        && args.midi_out.is_none()
+        && args.web_dir.is_none()
+        && !args.no_auth
+        && args.pin.is_none()
+        && args.host.is_none()
+}
+
+#[cfg(windows)]
+fn detach_explorer_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+        fn FreeConsole() -> i32;
+    }
+    let mut processes = [0u32; 2];
+    unsafe {
+        if GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) == 1 {
+            FreeConsole();
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if should_launch_gui(&args) {
+        #[cfg(windows)]
+        detach_explorer_console();
+        return launcher::run_launcher(args.port)
+            .map_err(|error| io::Error::other(error.to_string()).into());
+    }
     if let Some(Command::Setup {
         check,
         reaper,
@@ -131,6 +176,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     serve(BridgeConfig {
         mode,
+        host: args.host.unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into()),
         port: args.port,
         web_dir,
         transport,
@@ -149,6 +195,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_dispatch() {
+        for args in [
+            vec!["gigkrew"],
+            vec!["gigkrew", "--gui"],
+            vec!["gigkrew", "--port", "9999"],
+        ] {
+            assert!(should_launch_gui(&Args::try_parse_from(args).unwrap()));
+        }
+        for args in [
+            vec!["gigkrew", "--headless"],
+            vec!["gigkrew", "--demo"],
+            vec!["gigkrew", "--reaper", "http://localhost:8080"],
+            vec!["gigkrew", "--midi-in", "in", "--midi-out", "out"],
+            vec!["gigkrew", "setup"],
+            vec!["gigkrew", "update"],
+            vec!["gigkrew", "--gui", "--headless"],
+            vec!["gigkrew", "--host", "127.0.0.1"],
+        ] {
+            assert!(!should_launch_gui(&Args::try_parse_from(args).unwrap()));
+        }
+    }
 
     #[test]
     fn existing_cli_flags_and_update_parse() {

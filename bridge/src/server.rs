@@ -43,6 +43,7 @@ use crate::{
 
 pub struct BridgeConfig {
     pub mode: BridgeMode,
+    pub host: std::net::IpAddr,
     pub port: u16,
     pub web_dir: PathBuf,
     pub transport: Arc<dyn MidiTransport>,
@@ -97,6 +98,14 @@ impl AccessGate {
             failed_logins: 0,
             retry_after: None,
         })
+    }
+
+    pub fn pairing_pin(&self) -> Option<&str> {
+        self.pin.as_deref()
+    }
+
+    pub fn pairing_token(&self) -> &str {
+        &self.token
     }
 
     fn matches(&self, value: &str) -> bool {
@@ -171,6 +180,7 @@ pub struct BridgeState {
     started: Instant,
     next_client: AtomicU64,
     connected_clients: Arc<AtomicUsize>,
+    client_shutdown: watch::Sender<u64>,
     access_gate: Mutex<AccessGate>,
     reaper: Mutex<Option<(ReaperClient, ReaperSnapshot)>>,
     reaper_poll: tokio::sync::Notify,
@@ -272,6 +282,7 @@ impl BridgeState {
             started: Instant::now(),
             next_client: AtomicU64::new(0),
             connected_clients: Arc::new(AtomicUsize::new(0)),
+            client_shutdown: watch::Sender::new(0),
             access_gate: Mutex::new(AccessGate::disabled()),
             reaper: Mutex::new(None),
             reaper_poll: tokio::sync::Notify::new(),
@@ -383,6 +394,11 @@ impl BridgeState {
 
     pub fn connected_clients(&self) -> usize {
         self.connected_clients.load(Ordering::Relaxed)
+    }
+
+    pub fn disconnect_clients(&self) {
+        self.client_shutdown
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     pub fn launcher_telemetry(&self) -> LauncherTelemetry {
@@ -1267,7 +1283,7 @@ pub async fn serve(config: BridgeConfig) -> io::Result<()> {
         eprintln!("Virtual MIDI Loopback Pair not detected. Run `gigkrew setup` on this laptop.");
         eprintln!("To try GigKrew without a DAW, run `gigkrew --demo`.");
     }
-    let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.port)).await?;
+    let listener = TcpListener::bind((config.host, config.port)).await?;
     let port = listener.local_addr()?.port();
     let ip = std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| {
@@ -1323,6 +1339,7 @@ async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
     let _client_guard = ClientGuard(state.connected_clients.clone());
     let client = state.next_client.fetch_add(1, Ordering::Relaxed);
     let mut updates = state.updates.subscribe();
+    let mut shutdown = state.client_shutdown.subscribe();
     let (mut seen, initial) = {
         let _guard = state.switch_lock.lock().await;
         state.sync_snapshot(&mut updates)
@@ -1332,6 +1349,7 @@ async fn handle(mut socket: WebSocket, state: Arc<BridgeState>) {
     }
     loop {
         tokio::select! {
+            _ = shutdown.changed() => break,
             next = socket.recv() => {
                 let outcome = match next {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
