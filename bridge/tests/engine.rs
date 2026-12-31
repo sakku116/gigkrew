@@ -8,8 +8,26 @@ fn handshake_and_firmware_replies_preserve_device_id() {
     let mut engine = MixerEngine::new(BridgeMode::Live);
     for device in [0x10, 0x14, 0x15] {
         let query = [0xF0, 0, 0, 0x66, device, 0, 0xF7];
-        let reply = &engine.apply_midi(&query, 0).reply_frames[0];
-        assert_eq!(&reply[..6], &[0xF0, 0, 0, 0x66, device, 1]);
+        let host_query = engine.apply_midi(&query, 0).reply_frames.pop().unwrap();
+        assert_eq!(&host_query[..6], &[0xF0, 0, 0, 0x66, device, 1]);
+        // Round-trip: host computes 0x02 response to our 0x01 challenge -> we confirm with 0x03.
+        let host_reply = engine.apply_midi(&host_query, 0).reply_frames.pop().unwrap();
+        assert_eq!(&host_reply[..6], &[0xF0, 0, 0, 0x66, device, 2]);
+        assert_eq!(
+            engine.apply_midi(&host_reply, 0).reply_frames,
+            vec![vec![
+                0xF0, 0, 0, 0x66, device, 3, b'G', b'I', b'G', b'K', b'R', b'E', b'W', 0xF7
+            ]]
+        );
+        // Invalid challenge response yields 0x04 Host Connection Error.
+        let mut bad_reply = host_reply.clone();
+        bad_reply[13] ^= 1;
+        assert_eq!(
+            engine.apply_midi(&bad_reply, 0).reply_frames,
+            vec![vec![
+                0xF0, 0, 0, 0x66, device, 4, b'G', b'I', b'G', b'K', b'R', b'E', b'W', 0xF7
+            ]]
+        );
         let challenge = [
             0xF0, 0, 0, 0x66, device, 1, 1, 2, 3, 4, 5, 6, 7, 0x11, 0x22, 0x33, 0x44, 0xF7,
         ];

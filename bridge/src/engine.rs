@@ -185,7 +185,18 @@ fn level(position: u16) -> FaderSnapshot {
 pub(crate) mod mcu {
     use super::*;
 
+    fn challenge_response(l1: u8, l2: u8, l3: u8, l4: u8) -> [u8; 4] {
+        let (a, b, c, d) = (i32::from(l1), i32::from(l2), i32::from(l3), i32::from(l4));
+        [
+            ((a + (b ^ 0x0A) - d) & 0x7F) as u8,
+            (((c >> 4) ^ (a + d)) & 0x7F) as u8,
+            (((d - (c << 2)) ^ (a | b)) & 0x7F) as u8,
+            ((b - c + (0xF0 ^ (d << 4))) & 0x7F) as u8,
+        ]
+    }
+
     pub(crate) fn handshake_reply(frame: &[u8]) -> Option<MidiFrame> {
+        const CHALLENGE: [u8; 4] = [1, 2, 3, 4];
         let [
             0xF0,
             0,
@@ -201,25 +212,28 @@ pub(crate) mod mcu {
         };
         let mut reply = vec![0xF0, 0, 0, 0x66, *device];
         match (*command, payload) {
-            (0x00, []) => reply
-                .extend_from_slice(&[0x01, b'G', b'I', b'G', b'K', b'R', b'E', b'W', 1, 2, 3, 4]),
+            (0x00, []) => {
+                reply.extend_from_slice(&[0x01, b'G', b'I', b'G', b'K', b'R', b'E', b'W']);
+                reply.extend_from_slice(&CHALLENGE);
+            }
             (0x01, [serial @ .., l1, l2, l3, l4])
                 if serial.len() == 7 && payload.iter().all(|b| *b < 128) =>
             {
-                let (a, b, c, d) = (
-                    i32::from(*l1),
-                    i32::from(*l2),
-                    i32::from(*l3),
-                    i32::from(*l4),
-                );
                 reply.push(0x02);
                 reply.extend_from_slice(serial);
-                reply.extend_from_slice(&[
-                    ((a + (b ^ 0x0A) - d) & 0x7F) as u8,
-                    (((c >> 4) ^ (a + d)) & 0x7F) as u8,
-                    (((d - (c << 2)) ^ (a | b)) & 0x7F) as u8,
-                    ((b - c + (0xF0 ^ (d << 4))) & 0x7F) as u8,
-                ]);
+                reply.extend_from_slice(&challenge_response(*l1, *l2, *l3, *l4));
+            }
+            (0x02, [serial @ .., r1, r2, r3, r4])
+                if serial.len() == 7 && payload.iter().all(|b| *b < 128) =>
+            {
+                let expected =
+                    challenge_response(CHALLENGE[0], CHALLENGE[1], CHALLENGE[2], CHALLENGE[3]);
+                reply.push(if [*r1, *r2, *r3, *r4] == expected {
+                    0x03
+                } else {
+                    0x04
+                });
+                reply.extend_from_slice(serial);
             }
             (0x13, [0]) => reply.extend_from_slice(&[0x14, b'V', b'2', b'.', b'1', b'2']),
             _ => return None,

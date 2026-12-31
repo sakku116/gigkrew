@@ -148,7 +148,10 @@ impl BridgeState {
                         let (Some(state), Some(frame)) = (weak_state.upgrade(), first) else { break };
                         state.apply_midi(frame, &mut incoming, 0);
                     }
-                    _ = generations.changed(), if initial_active => { initial_active = false; }
+                    _ = generations.changed(), if initial_active => {
+                        initial_active = false;
+                        incoming.close();
+                    }
                     _ = tick.tick() => {
                         let Some(state) = weak_state.upgrade() else { break };
                         state.expire_touches();
