@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -10,6 +13,31 @@ use crate::protocol::{
 };
 
 const MAX_VOLUME: f64 = 3.9810717055;
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ReaperFxInfo {
+    pub index: u32,
+    pub name: String,
+    pub enabled: bool,
+    pub offline: bool,
+    pub param_count: u32,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ReaperFxParam {
+    pub index: u32,
+    pub name: String,
+    pub value: f32,
+    pub display: String,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ReaperFxParamResult {
+    pub value: f32,
+    pub display: String,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ReaperFxBypassResult {
+    pub enabled: bool,
+}
 
 pub fn reaper_vol_to_norm(vol: f64) -> f32 {
     if !vol.is_finite() {
@@ -252,7 +280,11 @@ pub fn encode_reaper_command(action: &ReaperAction) -> String {
             // Use D_PAN for absolute -1..1 pan because REAPER treats leading '-' in PAN as relative.
             "SET/TRACK/{track}/D_PAN/{:.4}{}",
             pan.clamp(-1.0, 1.0),
-            if touch_end { ";SET/UNDO/Track%20Pan" } else { "" }
+            if touch_end {
+                ";SET/UNDO/Track%20Pan"
+            } else {
+                ""
+            }
         ),
         ToggleMute { track } => format!("SET/TRACK/{track}/MUTE/-1"),
         ToggleSolo { track } => format!("SET/TRACK/{track}/SOLO/-1"),
@@ -278,6 +310,8 @@ pub struct ReaperClient {
     url: String,
     agent: ureq::Agent,
     folders: Arc<Mutex<Option<(Instant, Vec<(u32, bool)>, String)>>>,
+    fx_lock: Arc<tokio::sync::Mutex<()>>,
+    fx_ready: Arc<AtomicBool>,
 }
 
 impl ReaperClient {
@@ -298,6 +332,8 @@ impl ReaperClient {
                 .redirects(0)
                 .build(),
             folders: Arc::new(Mutex::new(None)),
+            fx_lock: Arc::new(tokio::sync::Mutex::new(())),
+            fx_ready: Arc::new(AtomicBool::new(false)),
         })
     }
     pub fn url(&self) -> &str {
@@ -319,6 +355,95 @@ impl ReaperClient {
         })
         .await
         .map_err(|e| e.to_string())?
+    }
+    pub async fn run_fx_command(&self, cmd: &str) -> Result<serde_json::Value, String> {
+        let client = self.clone();
+        let cmd = cmd.to_owned();
+        tokio::spawn(async move { client.run_fx_command_inner(&cmd).await })
+            .await.map_err(|e| e.to_string())?
+    }
+    async fn run_fx_command_inner(&self, cmd: &str) -> Result<serde_json::Value, String> {
+        let _guard = self.fx_lock.lock().await;
+        let encoded: String = cmd
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        let commands = format!(
+            "SET/EXTSTATE/gigkrew/res/;SET/EXTSTATE/gigkrew/cmd/{encoded};_{};GET/EXTSTATE/gigkrew/res",
+            crate::setup::REAPER_FX_ACTION_ID
+        );
+        self.fx_ready.store(false, Ordering::Relaxed);
+        let response = self.run_raw(&commands).await;
+        let missing =
+            "REAPER FX helper unavailable. Run gigkrew setup --reaper-native and restart REAPER.";
+        let result = response.and_then(|body| {
+            let raw = body
+                .lines()
+                .filter_map(|line| line.strip_prefix("EXTSTATE\tgigkrew\tres\t"))
+                .last()
+                .ok_or_else(|| missing.to_string())?;
+            let json: serde_json::Value =
+                serde_json::from_str(&unescape(raw)).map_err(|_| missing.to_string())?;
+            if !json["ok"].is_boolean() {
+                return Err(missing.into());
+            }
+            self.fx_ready.store(true, Ordering::Relaxed);
+            if json["ok"] != true {
+                return Err(json["error"].as_str().unwrap_or("FX command failed").into());
+            }
+            Ok(json)
+        });
+        result
+    }
+    pub async fn ping_fx_bridge(&self) -> bool {
+        let ready = self.run_fx_command("ping").await.is_ok_and(|v| v["v"] == 1);
+        self.fx_ready.store(ready, Ordering::Relaxed);
+        ready
+    }
+    pub async fn list_fx(&self, track: u32) -> Result<Vec<ReaperFxInfo>, String> {
+        serde_json::from_value(
+            self.run_fx_command(&format!("list_fx|{track}")).await?["fx"].clone(),
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub async fn list_fx_params(&self, track: u32, fx: u32) -> Result<Vec<ReaperFxParam>, String> {
+        serde_json::from_value(
+            self.run_fx_command(&format!("list_params|{track}|{fx}"))
+                .await?["params"]
+                .clone(),
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub async fn set_fx_param(
+        &self,
+        track: u32,
+        fx: u32,
+        param: u32,
+        value: f32,
+    ) -> Result<ReaperFxParamResult, String> {
+        serde_json::from_value(
+            self.run_fx_command(&format!("set_param|{track}|{fx}|{param}|{value}"))
+                .await?,
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub async fn set_fx_bypass(
+        &self,
+        track: u32,
+        fx: u32,
+        enabled: bool,
+    ) -> Result<ReaperFxBypassResult, String> {
+        serde_json::from_value(
+            self.run_fx_command(&format!("set_bypass|{track}|{fx}|{}", u8::from(enabled)))
+                .await?,
+        )
+        .map_err(|e| e.to_string())
     }
     pub async fn send_command(&self, commands: &str) -> Result<(), String> {
         self.run_raw(commands).await.map(|_| ())
@@ -362,7 +487,11 @@ impl ReaperClient {
         };
         body.push('\n');
         body.push_str(&folders);
-        Ok(parse_reaper_response(&body, &self.url, false))
+        Ok(parse_reaper_response(
+            &body,
+            &self.url,
+            self.fx_ready.load(Ordering::Relaxed),
+        ))
     }
     pub async fn set_send(
         &self,

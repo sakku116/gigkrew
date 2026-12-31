@@ -102,6 +102,27 @@ async fn mock(State(mock): State<Mock>, request: Request<Body>) -> String {
     if commands.contains("GET/TRACK/1/SEND/0") {
         body.push_str("SEND\t1\t0\t8\t1\t0\t3\n");
     }
+    if commands.contains("SET/EXTSTATE/gigkrew/cmd/") {
+        let json = if commands.contains("cmd/ping") {
+            r#"{"ok":true,"v":1}"#
+        } else if commands.contains("cmd/list_fx") {
+            r#"{"ok":true,"fx":[{"index":0,"name":"Line\nTab\tSlash\\End","enabled":true,"offline":false,"param_count":1}]}"#
+        } else if commands.contains("cmd/list_params") {
+            r#"{"ok":true,"params":[{"index":0,"name":"Freq","value":0.5,"display":"100 Hz"}]}"#
+        } else if commands.contains("cmd/set_param") {
+            r#"{"ok":true,"value":0.5,"display":"100 Hz"}"#
+        } else {
+            r#"{"ok":true,"enabled":true}"#
+        };
+        body.push_str("EXTSTATE\tgigkrew\tres\t");
+        body.push_str(
+            &json
+                .replace('\\', "\\\\")
+                .replace('\n', "\\n")
+                .replace('\t', "\\t"),
+        );
+        body.push('\n');
+    }
     body
 }
 
@@ -154,6 +175,44 @@ async fn connects_streams_commands_and_sends() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&body).unwrap()["track_count"],
         4
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["fx_bridge_ready"],
+        true
+    );
+    for (method, path, payload) in [
+        ("GET", "/api/reaper/tracks/0/fx", ""),
+        ("GET", "/api/reaper/tracks/1/fx/0/params", ""),
+        (
+            "POST",
+            "/api/reaper/tracks/1/fx/0/param/0",
+            r#"{"value":0.5}"#,
+        ),
+        (
+            "POST",
+            "/api/reaper/tracks/1/fx/0/bypass",
+            r#"{"enabled":true}"#,
+        ),
+    ] {
+        let (status, body) = request(&router, method, path, payload).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if path.ends_with("/fx") {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()[0]["name"],
+                "Line\nTab\tSlash\\End"
+            );
+        }
+    }
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            "/api/reaper/tracks/1/fx/0/param/0",
+            r#"{"value":2}"#
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ws_url = format!("ws://{}/ws", listener.local_addr().unwrap());
@@ -234,6 +293,43 @@ async fn connects_streams_commands_and_sends() {
 }
 
 #[tokio::test]
+async fn missing_fx_helper_returns_actionable_error() {
+    async fn missing(request: Request<Body>) -> String {
+        if request.uri().path().contains("TRANSPORT") {
+            TRACKS.into()
+        } else if request.uri().path().contains("I_FOLDERDEPTH") {
+            FOLDERS.into()
+        } else {
+            "EXTSTATE\tgigkrew\tres\t\n".into()
+        }
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(
+        axum::serve(listener, Router::new().route("/_/{*path}", get(missing))).into_future(),
+    );
+    let router = build_router(BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    ));
+    let (_, body) = request(
+        &router,
+        "POST",
+        "/api/reaper/connect",
+        &format!(r#"{{"url":"{url}"}}"#),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["fx_bridge_ready"],
+        false
+    );
+    let (status, body) = request(&router, "GET", "/api/reaper/tracks/0/fx", "").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("gigkrew setup --reaper-native") && body.contains("restart REAPER"));
+}
+
+#[tokio::test]
 async fn access_gate_protects_reaper_routes() {
     let state = BridgeState::new(
         BridgeMode::Live,
@@ -248,6 +344,10 @@ async fn access_gate_protects_reaper_routes() {
         ("POST", "/api/reaper/disconnect"),
         ("GET", "/api/reaper/tracks/1/sends"),
         ("POST", "/api/reaper/tracks/1/sends/0"),
+        ("GET", "/api/reaper/tracks/1/fx"),
+        ("GET", "/api/reaper/tracks/1/fx/0/params"),
+        ("POST", "/api/reaper/tracks/1/fx/0/param/0"),
+        ("POST", "/api/reaper/tracks/1/fx/0/bypass"),
     ] {
         assert_eq!(
             request(&router, method, path, "{}").await.0,

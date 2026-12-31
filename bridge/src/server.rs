@@ -738,6 +738,19 @@ pub fn build_router(state: Arc<BridgeState>) -> Router {
         .route("/api/reaper/status", get(reaper_status))
         .route("/api/reaper/connect", post(reaper_connect))
         .route("/api/reaper/disconnect", post(reaper_disconnect))
+        .route("/api/reaper/tracks/{track}/fx", get(reaper_fx))
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/params",
+            get(reaper_fx_params),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/param/{param}",
+            post(reaper_set_fx_param),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/bypass",
+            post(reaper_set_fx_bypass),
+        )
         .route("/api/reaper/tracks/{track}/sends", get(reaper_sends))
         .route(
             "/api/reaper/tracks/{track}/sends/{send}",
@@ -884,7 +897,8 @@ fn native_status(state: &BridgeState) -> serde_json::Value {
 
 async fn connect_reaper(state: &Arc<BridgeState>, url: &str) -> Result<(), String> {
     let client = ReaperClient::new(url)?;
-    let snapshot = client.poll_snapshot().await?;
+    let mut snapshot = client.poll_snapshot().await?;
+    snapshot.fx_bridge_ready = client.ping_fx_bridge().await;
     let _guard = state.switch_lock.lock().await;
     state.release_all_touches();
     let live = state.live.clone();
@@ -943,6 +957,103 @@ fn active_reaper(
         .ok_or((StatusCode::NOT_FOUND, "Track not found".into()))?
         .send_count;
     Ok((client.clone(), snapshot.clone(), count))
+}
+
+type FxError = (StatusCode, Json<serde_json::Value>);
+
+fn fx_error(status: StatusCode, message: &str) -> FxError {
+    (status, Json(serde_json::json!({"error": message})))
+}
+
+fn fx_client(state: &BridgeState) -> Result<ReaperClient, FxError> {
+    if state.selection.lock().unwrap().mode != BridgeMode::Reaper {
+        return Err(fx_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "REAPER is disconnected. Connect REAPER first.",
+        ));
+    }
+    state
+        .reaper
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(_, snapshot)| snapshot.connected)
+        .map(|(client, _)| client.clone())
+        .ok_or_else(|| {
+            fx_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "REAPER is disconnected. Connect REAPER first.",
+            )
+        })
+}
+
+fn fx_result<T: serde::Serialize>(
+    state: &BridgeState,
+    result: Result<T, String>,
+) -> Result<Json<T>, FxError> {
+    state.reaper_poll.notify_one();
+    result.map(Json).map_err(|error| {
+        let status = if matches!(
+            error.as_str(),
+            "Track not found" | "FX not found" | "Parameter not found" | "Invalid value"
+        ) {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
+        fx_error(status, &error)
+    })
+}
+
+async fn reaper_fx(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+) -> Result<Json<Vec<crate::reaper::ReaperFxInfo>>, FxError> {
+    let client = fx_client(&state)?;
+    fx_result(&state, client.list_fx(track).await)
+}
+async fn reaper_fx_params(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx)): Path<(u32, u32)>,
+) -> Result<Json<Vec<crate::reaper::ReaperFxParam>>, FxError> {
+    let client = fx_client(&state)?;
+    fx_result(&state, client.list_fx_params(track, fx).await)
+}
+#[derive(serde::Deserialize)]
+struct SetFxParam {
+    value: f32,
+}
+#[derive(serde::Deserialize)]
+struct SetFxBypass {
+    enabled: bool,
+}
+async fn reaper_set_fx_param(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx, param)): Path<(u32, u32, u32)>,
+    Json(request): Json<SetFxParam>,
+) -> Result<Json<crate::reaper::ReaperFxParamResult>, FxError> {
+    if !request.value.is_finite() || !(0.0..=1.0).contains(&request.value) {
+        return Err(fx_error(
+            StatusCode::BAD_REQUEST,
+            "FX value must be between 0 and 1",
+        ));
+    }
+    let client = fx_client(&state)?;
+    fx_result(
+        &state,
+        client.set_fx_param(track, fx, param, request.value).await,
+    )
+}
+async fn reaper_set_fx_bypass(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx)): Path<(u32, u32)>,
+    Json(request): Json<SetFxBypass>,
+) -> Result<Json<crate::reaper::ReaperFxBypassResult>, FxError> {
+    let client = fx_client(&state)?;
+    fx_result(
+        &state,
+        client.set_fx_bypass(track, fx, request.enabled).await,
+    )
 }
 
 async fn reaper_sends(

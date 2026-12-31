@@ -44,6 +44,8 @@ enum Command {
         check: bool,
         #[arg(long)]
         reaper: bool,
+        #[arg(long, conflicts_with_all = ["reaper", "daws"])]
+        reaper_native: bool,
         #[arg(long = "daw", value_enum)]
         daws: Vec<DawKind>,
         #[arg(short = 'y', long)]
@@ -67,13 +69,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(Command::Setup {
         check,
         reaper,
+        reaper_native,
         daws,
         yes,
     }) = args.command
     {
         tokio::task::spawn_blocking(move || {
             let ports = MidirAdapter::default().list_ports();
-            setup::run_setup(check, reaper, daws, yes, &ports)
+            setup::run_setup(check, reaper, reaper_native, daws, yes, &ports)
         })
         .await?
         .map_err(io::Error::other)?;

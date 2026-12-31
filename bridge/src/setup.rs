@@ -11,12 +11,44 @@ use serde::Serialize;
 
 type SetupResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
+pub const REAPER_FX_ACTION_ID: &str = "RS6769676b7265775f66785f76315f303030303031";
+pub const REAPER_FX_SCRIPT_REL: &str = "GigKrew/gigkrew_fx.lua";
+
+pub fn install_reaper_fx_helper(resource_dir: &Path) -> Result<PathBuf, String> {
+    let script = resource_dir.join("Scripts").join(REAPER_FX_SCRIPT_REL);
+    fs::create_dir_all(script.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(&script, include_str!("../assets/gigkrew_fx.lua")).map_err(|e| e.to_string())?;
+    let kb = resource_dir.join("reaper-kb.ini");
+    let existing = match fs::read_to_string(&kb) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !existing.contains(REAPER_FX_ACTION_ID) && !existing.contains(REAPER_FX_SCRIPT_REL) {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(kb)
+            .map_err(|e| e.to_string())?;
+        if !existing.is_empty() && !existing.ends_with('\n') {
+            writeln!(file).map_err(|e| e.to_string())?;
+        }
+        writeln!(
+            file,
+            "SCR 4 0 {REAPER_FX_ACTION_ID} \"Custom: gigkrew_fx.lua\" {REAPER_FX_SCRIPT_REL}"
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(script)
+}
+
 #[derive(Debug, Serialize)]
 pub struct HostDiagnostics {
     pub os: String,
     pub loopback_ready: bool,
     pub reaper_detected: bool,
     pub drivenbymoss_installed: bool,
+    pub reaper_fx_helper_installed: bool,
 }
 
 pub fn default_reaper_plugins_dir() -> Option<PathBuf> {
@@ -56,6 +88,16 @@ pub fn probe_diagnostics(
         loopback_ready: ports.inputs.len() >= 2 && ports.outputs.len() >= 2,
         reaper_detected,
         drivenbymoss_installed,
+        reaper_fx_helper_installed: reaper_plugins_dir.and_then(Path::parent).is_some_and(
+            |resource| {
+                resource
+                    .join("Scripts")
+                    .join(REAPER_FX_SCRIPT_REL)
+                    .is_file()
+                    && fs::read_to_string(resource.join("reaper-kb.ini"))
+                        .is_ok_and(|s| s.contains(REAPER_FX_ACTION_ID))
+            },
+        ),
     }
 }
 
@@ -208,6 +250,7 @@ fn prompt(message: &str) -> io::Result<String> {
 pub fn run_setup(
     check: bool,
     reaper: bool,
+    reaper_native: bool,
     mut daws: Vec<DawKind>,
     yes: bool,
     ports: &PortInventory,
@@ -215,7 +258,7 @@ pub fn run_setup(
     let plugins = default_reaper_plugins_dir();
     let diagnostics = probe_diagnostics(ports, plugins.as_deref());
     println!(
-        "OS: {}\nMIDI inputs: {}\nMIDI outputs: {}\nLoopback Pair: {}\nREAPER detected: {}\nDrivenByMoss installed: {}",
+        "OS: {}\nMIDI inputs: {}\nMIDI outputs: {}\nLoopback Pair: {}\nREAPER detected: {}\nDrivenByMoss installed: {}\nREAPER Native FX helper: {}",
         diagnostics.os,
         ports.inputs.len(),
         ports.outputs.len(),
@@ -225,9 +268,29 @@ pub fn run_setup(
             "not detected"
         },
         diagnostics.reaper_detected,
-        diagnostics.drivenbymoss_installed
+        diagnostics.drivenbymoss_installed,
+        if diagnostics.reaper_fx_helper_installed {
+            "installed"
+        } else {
+            "not installed"
+        }
     );
     if check {
+        return Ok(());
+    }
+    if reaper_native {
+        let resource = plugins
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| p.is_dir())
+            .ok_or("REAPER resource directory not found; install and run REAPER first")?;
+        println!(
+            "Installed {}",
+            install_reaper_fx_helper(resource)?.display()
+        );
+        println!(
+            "In REAPER: Preferences -> Control/OSC/web -> Add -> Web browser interface, port 8080. Restart REAPER once, then run gigkrew --reaper http://127.0.0.1:8080"
+        );
         return Ok(());
     }
     if reaper && !daws.contains(&DawKind::Reaper) {
@@ -267,6 +330,26 @@ pub fn run_setup(
         }
         "linux" => println!("Use ALSA snd-virmidi to create two virtual MIDI ports."),
         _ => (),
+    }
+    if daws.contains(&DawKind::Reaper) && !reaper && !yes {
+        if matches!(
+            prompt("Set up REAPER Native instead of MCU? [y/N] ")?.as_str(),
+            "y" | "yes"
+        ) {
+            let resource = plugins
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|p| p.is_dir())
+                .ok_or("REAPER resource directory not found; install and run REAPER first")?;
+            println!(
+                "Installed {}",
+                install_reaper_fx_helper(resource)?.display()
+            );
+            println!(
+                "In REAPER: Preferences -> Control/OSC/web -> Add -> Web browser interface, port 8080. Restart REAPER once, then run gigkrew --reaper http://127.0.0.1:8080"
+            );
+            daws.retain(|daw| *daw != DawKind::Reaper);
+        }
     }
     if daws.contains(&DawKind::Reaper) {
         let question = if diagnostics.drivenbymoss_installed {

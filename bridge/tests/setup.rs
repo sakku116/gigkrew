@@ -8,7 +8,10 @@ use axum::{
 use gigkrew_bridge::{
     protocol::BridgeMode,
     server::{BridgeState, build_router},
-    setup::{DrivenByMossOptions, install_drivenbymoss, probe_diagnostics},
+    setup::{
+        DrivenByMossOptions, REAPER_FX_ACTION_ID, install_drivenbymoss, install_reaper_fx_helper,
+        probe_diagnostics,
+    },
     transport::{PortInventory, fake::FakeMidiTransport},
 };
 use std::{
@@ -37,6 +40,47 @@ fn diagnostics_report_ports_and_reaper_files() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("REAPER_DrivenByMoss.dll"), b"plugin").unwrap();
     assert!(probe_diagnostics(&ports(2), Some(&dir)).drivenbymoss_installed);
+}
+
+#[test]
+fn installs_native_helper_idempotently() {
+    let temp = tempfile::tempdir().unwrap();
+    let resource = temp.path().join("REAPER");
+    std::fs::create_dir(&resource).unwrap();
+    std::fs::write(resource.join("reaper-kb.ini"), "existing entry").unwrap();
+    let plugins = resource.join("UserPlugins");
+    assert!(!probe_diagnostics(&ports(0), Some(&plugins)).reaper_fx_helper_installed);
+    assert!(install_reaper_fx_helper(&resource).unwrap().is_file());
+    install_reaper_fx_helper(&resource).unwrap();
+    let kb = std::fs::read_to_string(resource.join("reaper-kb.ini")).unwrap();
+    assert!(kb.starts_with("existing entry\n"));
+    assert_eq!(kb.matches(REAPER_FX_ACTION_ID).count(), 1);
+    assert!(probe_diagnostics(&ports(0), Some(&plugins)).reaper_fx_helper_installed);
+}
+
+#[test]
+fn native_setup_runs_offline() {
+    let temp = tempfile::tempdir().unwrap();
+    let resource = if cfg!(windows) {
+        temp.path().join("REAPER")
+    } else if cfg!(target_os = "macos") {
+        temp.path().join("Library/Application Support/REAPER")
+    } else {
+        temp.path().join(".config/REAPER")
+    };
+    std::fs::create_dir_all(&resource).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gigkrew"))
+        .args(["setup", "--reaper-native", "--yes"])
+        .env("HOME", temp.path())
+        .env("APPDATA", temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(resource.join("Scripts/GigKrew/gigkrew_fx.lua").is_file());
 }
 
 fn archive(name: &str) -> Vec<u8> {
