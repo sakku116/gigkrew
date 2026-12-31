@@ -73,7 +73,25 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function ReaperMeter({ peak, clip, label }: { peak: number; clip: boolean; label: string }) {
+function ReaperMeter({ peak, clip, label, horizontal }: { peak: number; clip: boolean; label: string; horizontal?: boolean }) {
+  if (horizontal) {
+    return (
+      <div
+        class="meter reaper-meter-h"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={12}
+        aria-valuenow={peak}
+        aria-valuetext={`${peak} of 12${clip ? ', clipping' : ''}`}
+      >
+        {Array.from({ length: 12 }, (_, i) => (
+          <span key={i} class="meter-segment" data-lit={peak >= i + 1} aria-hidden="true" />
+        ))}
+        <span class="meter-clip" data-lit={clip} aria-hidden="true" />
+      </div>
+    );
+  }
   return (
     <div
       class="meter reaper-meter"
@@ -920,6 +938,7 @@ function ReaperPortraitView({ snapshot, visible, disabled, locked, send, toggleF
                   disabled={faderBlocked}
                   onChange={(volume_norm, touch_end) => send({ type: 'reaper', action: { type: 'set_volume', track: track.index, volume_norm, touch_end } })}
                 />
+                <ReaperMeter peak={track.meter_peak} clip={track.meter_clip} label={`${displayName} Meter`} horizontal />
 
                 {isOpen && (
                   <div class="reaper-portrait-tray">
@@ -1029,6 +1048,7 @@ function ReaperPortraitView({ snapshot, visible, disabled, locked, send, toggleF
             if (locked && touch_end) setMasterPermitted(false);
           }}
         />
+        <ReaperMeter peak={snapshot.master.meter_peak} clip={snapshot.master.meter_clip} label="Master Meter" horizontal />
       </section>
     </main>
   );
