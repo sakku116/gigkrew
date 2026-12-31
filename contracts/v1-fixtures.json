@@ -10,7 +10,15 @@
     {"v":"v1","type":"button","button":{"kind":"bank_left"}},
     {"v":"v1","type":"button","button":{"kind":"bank_right"}},
     {"v":"v1","type":"button","button":{"kind":"channel_left"}},
-    {"v":"v1","type":"button","button":{"kind":"channel_right"}}
+    {"v":"v1","type":"button","button":{"kind":"channel_right"}},
+    {"v":"v1","type":"button","button":{"kind":"rewind"}},
+    {"v":"v1","type":"button","button":{"kind":"fast_forward"}},
+    {"v":"v1","type":"button","button":{"kind":"stop"}},
+    {"v":"v1","type":"button","button":{"kind":"play"}},
+    {"v":"v1","type":"button","button":{"kind":"record"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_mode"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_prev"}},
+    {"v":"v1","type":"button","button":{"kind":"marker_next"}}
   ],
   "events": [
     {
@@ -29,7 +37,10 @@
           {"scribble_top":"LeadVox","scribble_bottom":"VOX    ","fader":{"position":10000,"db_tenths":-112},"rec":"off","solo":"off","mute":"off","select":"off"}
         ],
         "master":{"position":12287,"db_tenths":0},
-        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"}
+        "navigation":{"bank_left":"off","bank_right":"on","channel_left":"off","channel_right":"on"},
+        "transport":{"rewind":"off","fast_forward":"off","stop":"on","play":"off","record":"off","marker_mode":"off"},
+        "timecode":"001.01.00.000",
+        "assignment":"PN"
       }
     },
     {"v":"v1","type":"error","message":"Expected a v1 Rig Command"}

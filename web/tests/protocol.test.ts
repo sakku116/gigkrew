@@ -22,4 +22,7 @@ it('rejects wrong versions, out-of-range commands and incomplete snapshots', () 
   expect(parseCommand(JSON.stringify({ v: 'v1', type: 'button', button: { kind: 'rec', strip: 8 } }))).toBeNull();
   const event = fixtures.events[0];
   expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, strips: [] } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, timecode: 'short' } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, assignment: 'X' } }))).toBeNull();
+  expect(parseServerEvent(JSON.stringify({ ...event, snapshot: { ...event.snapshot, transport: {} } }))).toBeNull();
 });

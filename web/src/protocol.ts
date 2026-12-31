@@ -4,12 +4,20 @@ export const FADER_MAX = 16_383;
 
 export const stripButtons = ['rec', 'solo', 'mute', 'select'] as const;
 export const navigationButtons = ['bank_left', 'bank_right', 'channel_left', 'channel_right'] as const;
+export const transportButtons = ['rewind', 'fast_forward', 'stop', 'play', 'record', 'marker_mode'] as const;
+export const markerActionButtons = ['marker_prev', 'marker_next'] as const;
 
 export type BridgeMode = 'demo' | 'live';
 export type LedState = 'off' | 'flash' | 'on';
 export type StripButton = typeof stripButtons[number];
 export type NavigationButton = typeof navigationButtons[number];
-export type ButtonId = { kind: StripButton; strip: number } | { kind: NavigationButton };
+export type TransportButton = typeof transportButtons[number];
+export type MarkerActionButton = typeof markerActionButtons[number];
+export type ButtonId =
+  | { kind: StripButton; strip: number }
+  | { kind: NavigationButton }
+  | { kind: TransportButton }
+  | { kind: MarkerActionButton };
 
 export type RigCommand =
   | { type: 'fader_touch'; fader: number; touched: boolean }
@@ -32,6 +40,9 @@ export interface MixerSnapshot {
   strips: StripSnapshot[];
   master: FaderSnapshot;
   navigation: Record<NavigationButton, LedState>;
+  transport: Record<TransportButton, LedState>;
+  timecode: string;
+  assignment: string;
 }
 
 export type ServerEvent =
@@ -58,7 +69,9 @@ export function parseCommand(text: string): RigCommand | null {
     case 'button': {
       if (!isRecord(button)) return null;
       const { kind, strip } = button;
-      if (oneOf(kind, navigationButtons)) return { type, button: { kind } };
+      if (oneOf(kind, navigationButtons) || oneOf(kind, transportButtons) || oneOf(kind, markerActionButtons)) {
+        return { type, button: { kind } };
+      }
       if (oneOf(kind, stripButtons) && intInRange(strip, 0, STRIP_COUNT - 1)) {
         return { type, button: { kind, strip } };
       }
@@ -92,10 +105,16 @@ function parseWire(text: string): Record<string, unknown> | null {
 
 function isSnapshot(value: unknown): value is MixerSnapshot {
   if (!isRecord(value)) return false;
-  const { strips, master, mode, navigation } = value;
+  const { strips, master, mode, navigation, transport, timecode, assignment } = value;
   return (mode === 'demo' || mode === 'live') && isFader(master)
     && Array.isArray(strips) && strips.length === STRIP_COUNT && strips.every(isStrip)
-    && isRecord(navigation) && navigationButtons.every(key => isLed(navigation[key]));
+    && isRecord(navigation) && navigationButtons.every(key => isLed(navigation[key]))
+    && isRecord(transport) && transportButtons.every(key => isLed(transport[key]))
+    && isDisplayText(timecode, 10, 20) && isDisplayText(assignment, 2, 4);
+}
+
+function isDisplayText(value: unknown, min: number, max: number): boolean {
+  return typeof value === 'string' && value.length >= min && value.length <= max && /^[ -~]+$/.test(value);
 }
 
 function isStrip(value: unknown): value is StripSnapshot {

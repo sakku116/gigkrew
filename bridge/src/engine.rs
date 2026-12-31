@@ -1,7 +1,7 @@
 use crate::{
     protocol::{
         BridgeMode, ButtonId, FADER_MAX, FaderSnapshot, LedState, MASTER_FADER, MixerSnapshot,
-        NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot,
+        NavigationSnapshot, RigCommand, STRIP_COUNT, StripSnapshot, TransportSnapshot,
     },
     transport::MidiFrame,
 };
@@ -11,6 +11,8 @@ const TOUCH_TIMEOUT_MS: u64 = 5_000;
 const CELL_WIDTH: usize = 7;
 const ROW_WIDTH: usize = STRIP_COUNT * CELL_WIDTH;
 const LCD_WIDTH: usize = 2 * ROW_WIDTH;
+const TIMECODE_DIGITS: usize = 10;
+const ASSIGNMENT_DIGITS: usize = 2;
 
 #[derive(Debug, Default)]
 pub struct MidiEffect {
@@ -31,7 +33,9 @@ pub struct MixerEngine {
     positions: [u16; FADER_COUNT],
     touches: [Option<u64>; FADER_COUNT],
     lcd: [u8; LCD_WIDTH],
-    leds: [LedState; 0x32],
+    leds: [LedState; 128],
+    timecode: [(u8, bool); TIMECODE_DIGITS],
+    assignment: [(u8, bool); ASSIGNMENT_DIGITS],
 }
 
 impl MixerEngine {
@@ -41,7 +45,9 @@ impl MixerEngine {
             positions: [0; FADER_COUNT],
             touches: [None; FADER_COUNT],
             lcd: [b' '; LCD_WIDTH],
-            leds: [LedState::Off; 0x32],
+            leds: [LedState::Off; 128],
+            timecode: [(b' ', false); TIMECODE_DIGITS],
+            assignment: [(b' ', false); ASSIGNMENT_DIGITS],
         }
     }
 
@@ -76,6 +82,11 @@ impl MixerEngine {
                 };
                 replace(&mut self.leds[mcu::note(button).unwrap() as usize], led)
             }
+            Some(Message::Segment { cc, ch, dot }) => match cc {
+                0x40..=0x49 => replace(&mut self.timecode[(0x49 - cc) as usize], (ch, dot)),
+                0x4A..=0x4B => replace(&mut self.assignment[(0x4B - cc) as usize], (ch, dot)),
+                _ => false,
+            },
             _ => false,
         };
         MidiEffect {
@@ -105,6 +116,18 @@ impl MixerEngine {
                     frames: vec![mcu::fader(fader, position)],
                 }
             }
+            RigCommand::Button {
+                button: ButtonId::MarkerPrev,
+            } => CommandEffect {
+                state_changed: false,
+                frames: mcu::opt_combo(0x5B),
+            },
+            RigCommand::Button {
+                button: ButtonId::MarkerNext,
+            } => CommandEffect {
+                state_changed: false,
+                frames: mcu::opt_combo(0x5C),
+            },
             RigCommand::Button { button } => match mcu::note(button) {
                 Some(note) => CommandEffect {
                     state_changed: false,
@@ -155,8 +178,29 @@ impl MixerEngine {
                 channel_left: led(ButtonId::ChannelLeft),
                 channel_right: led(ButtonId::ChannelRight),
             },
+            transport: TransportSnapshot {
+                rewind: led(ButtonId::Rewind),
+                fast_forward: led(ButtonId::FastForward),
+                stop: led(ButtonId::Stop),
+                play: led(ButtonId::Play),
+                record: led(ButtonId::Record),
+                marker_mode: led(ButtonId::MarkerMode),
+            },
+            timecode: format_segments(&self.timecode),
+            assignment: format_segments(&self.assignment),
         }
     }
+}
+
+fn format_segments(segments: &[(u8, bool)]) -> String {
+    let mut out = String::with_capacity(segments.len() * 2);
+    for &(ch, dot) in segments {
+        out.push(ch as char);
+        if dot {
+            out.push('.');
+        }
+    }
+    out
 }
 
 fn replace<T: PartialEq>(current: &mut T, next: T) -> bool {
@@ -246,6 +290,8 @@ pub(crate) mod mcu {
         Fader { fader: u8, position: u16 },
         Touch { fader: u8, touched: bool },
         Note { button: ButtonId, velocity: u8 },
+        Opt { pressed: bool },
+        Segment { cc: u8, ch: u8, dot: bool },
         Lcd { offset: u8, text: &'a [u8] },
     }
 
@@ -259,6 +305,9 @@ pub(crate) mod mcu {
                 fader: note - 0x68,
                 touched: *velocity == 127,
             }),
+            [0x90, 0x47, velocity @ (0 | 127)] => Some(Message::Opt {
+                pressed: *velocity == 127,
+            }),
             [0x90, note, velocity @ 0..=127] => Some(Message::Note {
                 button: match *note {
                     0x00..=0x07 => ButtonId::Rec { strip: *note },
@@ -269,10 +318,22 @@ pub(crate) mod mcu {
                     0x2F => ButtonId::BankRight,
                     0x30 => ButtonId::ChannelLeft,
                     0x31 => ButtonId::ChannelRight,
+                    0x54 => ButtonId::MarkerMode,
+                    0x5B => ButtonId::Rewind,
+                    0x5C => ButtonId::FastForward,
+                    0x5D => ButtonId::Stop,
+                    0x5E => ButtonId::Play,
+                    0x5F => ButtonId::Record,
                     _ => return None,
                 },
                 velocity: *velocity,
             }),
+            [0xB0 | 0xBF, cc @ 0x40..=0x4B, val @ 0..=127] => {
+                let dot = (val & 0x40) != 0;
+                let raw = val & 0x3F;
+                let ch = if raw < 0x20 { raw + 0x40 } else { raw };
+                Some(Message::Segment { cc: *cc, ch, dot })
+            }
             [
                 0xF0,
                 0,
@@ -312,11 +373,63 @@ pub(crate) mod mcu {
             ButtonId::BankRight => Some(0x2F),
             ButtonId::ChannelLeft => Some(0x30),
             ButtonId::ChannelRight => Some(0x31),
+            ButtonId::MarkerMode => Some(0x54),
+            ButtonId::Rewind => Some(0x5B),
+            ButtonId::FastForward => Some(0x5C),
+            ButtonId::Stop => Some(0x5D),
+            ButtonId::Play => Some(0x5E),
+            ButtonId::Record => Some(0x5F),
+            ButtonId::MarkerPrev | ButtonId::MarkerNext => None,
         }
     }
 
     pub(crate) fn note_frame(note: u8, velocity: u8) -> MidiFrame {
         vec![0x90, note, velocity]
+    }
+
+    pub(crate) fn opt_combo(note: u8) -> Vec<MidiFrame> {
+        vec![
+            note_frame(0x47, 127),
+            note_frame(note, 127),
+            note_frame(note, 0),
+            note_frame(0x47, 0),
+        ]
+    }
+
+    pub(crate) fn seven_segment_cc(cc: u8, ch: u8, dot: bool) -> MidiFrame {
+        let raw = if (0x40..=0x5F).contains(&ch) {
+            ch - 0x40
+        } else if (0x20..=0x3F).contains(&ch) {
+            ch
+        } else {
+            b' '
+        };
+        vec![0xB0, cc, raw | if dot { 0x40 } else { 0 }]
+    }
+
+    pub(crate) fn timecode_frames(text: &str) -> Vec<MidiFrame> {
+        let mut digits = [(b' ', false); TIMECODE_DIGITS];
+        let mut idx = 0;
+        for byte in text.bytes() {
+            if byte == b'.' && idx > 0 {
+                digits[idx - 1].1 = true;
+            } else if idx < TIMECODE_DIGITS {
+                digits[idx] = (byte, false);
+                idx += 1;
+            }
+        }
+        digits
+            .into_iter()
+            .enumerate()
+            .map(|(i, (ch, dot))| seven_segment_cc(0x49 - i as u8, ch, dot))
+            .collect()
+    }
+
+    pub(crate) fn assignment_frames(left: u8, right: u8) -> Vec<MidiFrame> {
+        vec![
+            seven_segment_cc(0x4B, left, false),
+            seven_segment_cc(0x4A, right, false),
+        ]
     }
 
     pub(crate) fn led(button: ButtonId, on: bool) -> MidiFrame {

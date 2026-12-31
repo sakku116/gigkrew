@@ -29,6 +29,14 @@ pub enum ButtonId {
     BankRight,
     ChannelLeft,
     ChannelRight,
+    Rewind,
+    FastForward,
+    Stop,
+    Play,
+    Record,
+    MarkerMode,
+    MarkerPrev,
+    MarkerNext,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +60,9 @@ pub struct MixerSnapshot {
     pub strips: [StripSnapshot; STRIP_COUNT],
     pub master: FaderSnapshot,
     pub navigation: NavigationSnapshot,
+    pub transport: TransportSnapshot,
+    pub timecode: String,
+    pub assignment: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +88,16 @@ pub struct NavigationSnapshot {
     pub bank_right: LedState,
     pub channel_left: LedState,
     pub channel_right: LedState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransportSnapshot {
+    pub rewind: LedState,
+    pub fast_forward: LedState,
+    pub stop: LedState,
+    pub play: LedState,
+    pub record: LedState,
+    pub marker_mode: LedState,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

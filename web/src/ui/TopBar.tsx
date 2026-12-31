@@ -1,5 +1,5 @@
 import type { RigState } from '../connection';
-import type { NavigationButton, RigCommand } from '../protocol';
+import type { NavigationButton, RigCommand, TransportButton } from '../protocol';
 
 interface Props {
   state: RigState;
@@ -8,11 +8,25 @@ interface Props {
   send(command: RigCommand): void;
   midiLabel: string;
   openSetup(): void;
+  markersOpen: boolean;
+  toggleMarkers(): void;
 }
 
-export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup }: Props) {
+export function TopBar({
+  state,
+  disabled,
+  reconnect,
+  send,
+  midiLabel,
+  openSetup,
+  markersOpen,
+  toggleMarkers,
+}: Props) {
   const mode = state.snapshot?.mode === 'demo' ? 'Demo Rig' : state.snapshot?.mode === 'live' ? 'Live Rig' : 'Bridge';
   const status = state.status === 'connected' && !state.snapshot ? 'Syncing' : state.status;
+  const assignment = state.snapshot?.assignment.trim() ? state.snapshot.assignment : '--';
+  const timecode = state.snapshot?.timecode.trim() ? state.snapshot.timecode : '---.--.--.---';
+
   function navigation(kind: NavigationButton, label: string, arrow: string) {
     return (
       <button
@@ -25,9 +39,41 @@ export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup 
       >{arrow}</button>
     );
   }
+
+  function transport(kind: TransportButton, label: string, symbol: string) {
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        aria-pressed={kind === 'marker_mode' ? markersOpen : undefined}
+        class={`led transport-button ${kind}`}
+        data-led={state.snapshot?.transport[kind] ?? 'off'}
+        disabled={disabled}
+        onClick={() => {
+          send({ type: 'button', button: { kind } });
+          if (kind === 'marker_mode') toggleMarkers();
+        }}
+      >{symbol}</button>
+    );
+  }
+
   return (
     <header class="top-bar">
       <div class="brand"><span aria-hidden="true">GK</span><h1>GigKrew</h1></div>
+      <div class="transport-bar">
+        <div class="transport-readout" aria-label="Timecode and Assignment">
+          <span class="assignment-display" aria-label="Assignment">{assignment}</span>
+          <span class="timecode-display" aria-label="Timecode">{timecode}</span>
+        </div>
+        <div class="transport-buttons" aria-label="Transport" role="group">
+          {transport('rewind', 'Rewind', '\u25c0\u25c0')}
+          {transport('stop', 'Stop', '\u25a0')}
+          {transport('play', 'Play', '\u25b6')}
+          {transport('record', 'Record', '\u25cf')}
+          {transport('fast_forward', 'Fast Forward', '\u25b6\u25b6')}
+          {transport('marker_mode', 'Markers', 'Markers')}
+        </div>
+      </div>
       <div class="navigation" aria-label="Mixer navigation" role="group">
         <div class="nav-group">
           <span>Bank</span>
