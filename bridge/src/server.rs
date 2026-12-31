@@ -9,13 +9,14 @@ use std::{
 };
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
+    http::StatusCode,
     response::Response,
-    routing::get,
+    routing::{get, post},
 };
 use tokio::{
     net::TcpListener,
@@ -29,7 +30,9 @@ use crate::{
         BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, RigCommand, STRIP_COUNT, ServerEvent,
         Wire,
     },
-    transport::{MidiFrame, MidiTransport},
+    transport::{
+        MidiFrame, MidiTransport, PortInventory, demo::DemoRigAdapter, midir::MidirAdapter,
+    },
 };
 
 pub struct BridgeConfig {
@@ -37,12 +40,16 @@ pub struct BridgeConfig {
     pub port: u16,
     pub web_dir: PathBuf,
     pub transport: Arc<dyn MidiTransport>,
+    pub midi_ports: Option<(String, String)>,
 }
 
 pub struct BridgeState {
     mixer: Mutex<ActiveMixer>,
     snapshots: watch::Sender<String>,
-    transport: Arc<dyn MidiTransport>,
+    generations: watch::Sender<u64>,
+    live: Arc<dyn MidiTransport>,
+    selection: Mutex<Selection>,
+    switch_lock: tokio::sync::Mutex<()>,
     web_dir: PathBuf,
     started: Instant,
     next_client: AtomicU64,
@@ -51,6 +58,28 @@ pub struct BridgeState {
 struct ActiveMixer {
     engine: MixerEngine,
     touch_owners: [Option<u64>; STRIP_COUNT + 1],
+    transport: Arc<dyn MidiTransport>,
+    generation: u64,
+}
+
+struct Selection {
+    mode: BridgeMode,
+    connected: bool,
+    input: Option<String>,
+    output: Option<String>,
+}
+#[derive(serde::Serialize)]
+struct MidiStatus {
+    mode: BridgeMode,
+    connected: bool,
+    input: Option<String>,
+    output: Option<String>,
+    ports: PortInventory,
+}
+#[derive(serde::Deserialize)]
+struct ConnectPorts {
+    input: String,
+    output: String,
 }
 
 enum CommandOutcome {
@@ -62,32 +91,64 @@ enum CommandOutcome {
 impl BridgeState {
     /// Starts processing MIDI feedback on the current Tokio runtime.
     pub fn new(mode: BridgeMode, transport: Arc<dyn MidiTransport>, web_dir: PathBuf) -> Arc<Self> {
+        let live: Arc<dyn MidiTransport> = if mode == BridgeMode::Live {
+            transport.clone()
+        } else {
+            Arc::new(MidirAdapter::default())
+        };
+        Self::new_with_live(mode, transport, live, web_dir, mode == BridgeMode::Demo)
+    }
+
+    pub fn new_with_live(
+        mode: BridgeMode,
+        transport: Arc<dyn MidiTransport>,
+        live: Arc<dyn MidiTransport>,
+        web_dir: PathBuf,
+        connected: bool,
+    ) -> Arc<Self> {
         let mut incoming = transport.subscribe();
         let mut engine = MixerEngine::new(mode);
         while let Ok(frame) = incoming.try_recv() {
-            engine.apply_midi(&frame, 0);
+            for reply in engine.apply_midi(&frame, 0).reply_frames {
+                if let Err(error) = transport.send(reply) {
+                    eprintln!("MIDI reply: {error}");
+                }
+            }
         }
         let state = Arc::new(Self {
             snapshots: watch::Sender::new(snapshot_json(engine.snapshot())),
+            generations: watch::Sender::new(0),
             mixer: Mutex::new(ActiveMixer {
                 engine,
                 touch_owners: [None; STRIP_COUNT + 1],
+                transport,
+                generation: 0,
             }),
-            transport,
+            live,
+            selection: Mutex::new(Selection {
+                mode,
+                connected,
+                input: None,
+                output: None,
+            }),
+            switch_lock: tokio::sync::Mutex::new(()),
             web_dir,
             started: Instant::now(),
             next_client: AtomicU64::new(0),
         });
         let weak_state = Arc::downgrade(&state);
+        let mut generations = state.generations.subscribe();
         tokio::spawn(async move {
+            let mut initial_active = true;
             let mut tick = tokio::time::interval(Duration::from_millis(250));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
-                    first = incoming.recv() => {
+                    first = incoming.recv(), if initial_active => {
                         let (Some(state), Some(frame)) = (weak_state.upgrade(), first) else { break };
-                        state.apply_midi(frame, &mut incoming);
+                        state.apply_midi(frame, &mut incoming, 0);
                     }
+                    _ = generations.changed(), if initial_active => { initial_active = false; }
                     _ = tick.tick() => {
                         let Some(state) = weak_state.upgrade() else { break };
                         state.expire_touches();
@@ -98,12 +159,79 @@ impl BridgeState {
         state
     }
 
+    fn activate(
+        self: &Arc<Self>,
+        mode: BridgeMode,
+        transport: Arc<dyn MidiTransport>,
+        mut incoming: UnboundedReceiver<MidiFrame>,
+        input: Option<String>,
+        output: Option<String>,
+        connected: bool,
+    ) {
+        let mut mixer = self.mixer.lock().unwrap();
+        if !Arc::ptr_eq(&mixer.transport, &transport) {
+            mixer.transport.disconnect();
+        }
+        mixer.generation += 1;
+        let generation = mixer.generation;
+        self.generations.send_replace(generation);
+        mixer.engine = MixerEngine::new(mode);
+        mixer.touch_owners = [None; STRIP_COUNT + 1];
+        mixer.transport = transport;
+        while let Ok(frame) = incoming.try_recv() {
+            for reply in mixer.engine.apply_midi(&frame, self.now_ms()).reply_frames {
+                let _ = mixer.transport.send(reply);
+            }
+        }
+        *self.selection.lock().unwrap() = Selection {
+            mode,
+            connected,
+            input,
+            output,
+        };
+        self.snapshots
+            .send_replace(snapshot_json(mixer.engine.snapshot()));
+        drop(mixer);
+        let weak = Arc::downgrade(self);
+        let mut generations = self.generations.subscribe();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    frame = incoming.recv() => {
+                        let (Some(state), Some(frame)) = (weak.upgrade(), frame) else { break };
+                        state.apply_midi(frame, &mut incoming, generation);
+                    }
+                    _ = generations.changed() => break,
+                }
+            }
+        });
+    }
+
+    fn status(&self) -> MidiStatus {
+        let selection = self.selection.lock().unwrap();
+        MidiStatus {
+            mode: selection.mode,
+            connected: selection.connected,
+            input: selection.input.clone(),
+            output: selection.output.clone(),
+            ports: self.live.list_ports(),
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
 
-    fn apply_midi(&self, first: MidiFrame, incoming: &mut UnboundedReceiver<MidiFrame>) {
+    fn apply_midi(
+        &self,
+        first: MidiFrame,
+        incoming: &mut UnboundedReceiver<MidiFrame>,
+        generation: u64,
+    ) {
         let mut mixer = self.mixer.lock().unwrap();
+        if mixer.generation != generation {
+            return;
+        }
         // Drain behind the command lock so a Demo Rig Bank is published as a batch.
         let frames = std::iter::once(first)
             .chain(std::iter::from_fn(|| incoming.try_recv().ok()))
@@ -114,7 +242,7 @@ impl BridgeState {
             let effect = mixer.engine.apply_midi(&frame, now_ms);
             changed |= effect.state_changed;
             for reply in effect.reply_frames {
-                if let Err(error) = self.transport.send(reply) {
+                if let Err(error) = mixer.transport.send(reply) {
                     eprintln!("MIDI reply: {error}");
                 }
             }
@@ -126,6 +254,12 @@ impl BridgeState {
     }
 
     fn command(&self, client: u64, command: RigCommand) -> CommandOutcome {
+        let Ok(_guard) = self.switch_lock.try_lock() else {
+            return CommandOutcome::Error {
+                message: "MIDI setup is in progress".into(),
+                resync: true,
+            };
+        };
         let mut mixer = self.mixer.lock().unwrap();
         let now_ms = self.now_ms();
         let mut refresh = false;
@@ -174,7 +308,7 @@ impl BridgeState {
         let result = effect
             .frames
             .into_iter()
-            .try_for_each(|frame| self.transport.send(frame));
+            .try_for_each(|frame| mixer.transport.send(frame));
         if effect.state_changed {
             self.snapshots
                 .send_replace(snapshot_json(mixer.engine.snapshot()));
@@ -185,6 +319,16 @@ impl BridgeState {
                 message: error.to_string(),
                 resync: false,
             },
+        }
+    }
+
+    fn release_all_touches(&self) {
+        let mut mixer = self.mixer.lock().unwrap();
+        let now_ms = self.now_ms();
+        for fader in 0..=MASTER_FADER {
+            if mixer.touch_owners[fader as usize].is_some() {
+                self.release_touch(&mut mixer, fader, now_ms);
+            }
         }
     }
 
@@ -222,7 +366,7 @@ impl BridgeState {
             now_ms,
         );
         for frame in effect.frames {
-            if let Err(error) = self.transport.send(frame) {
+            if let Err(error) = mixer.transport.send(frame) {
                 eprintln!("Fader Touch release: {error}");
             }
         }
@@ -232,19 +376,103 @@ impl BridgeState {
 pub fn build_router(state: Arc<BridgeState>) -> Router {
     let static_files =
         ServeDir::new(&state.web_dir).fallback(ServeFile::new(state.web_dir.join("index.html")));
+    // shortcut: Access Gate middleware wraps /ws and /api/midi/* in Ticket #7
     Router::new()
         .route("/ws", get(upgrade))
+        .route("/api/midi/status", get(midi_status))
+        .route("/api/midi/connect", post(midi_connect))
+        .route("/api/midi/disconnect", post(midi_disconnect))
+        .route("/api/midi/demo", post(midi_demo))
         .fallback_service(static_files)
         .with_state(state)
+}
+
+async fn midi_status(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
+    Json(state.status())
+}
+
+async fn midi_connect(
+    State(state): State<Arc<BridgeState>>,
+    Json(ports): Json<ConnectPorts>,
+) -> Result<Json<MidiStatus>, (StatusCode, String)> {
+    if ports.input.trim().is_empty() || ports.output.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Select a MIDI input and output".into(),
+        ));
+    }
+    if ports.input == ports.output {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Input and output must differ to prevent a MIDI feedback loop".into(),
+        ));
+    }
+    let _guard = state.switch_lock.lock().await;
+    state.release_all_touches();
+    let live = state.live.clone();
+    let incoming = live.subscribe();
+    let worker = live.clone();
+    let input = ports.input.clone();
+    let output = ports.output.clone();
+    let result = tokio::task::spawn_blocking(move || worker.connect(&input, &output))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Err(error) = result {
+        let was_live = state.selection.lock().unwrap().mode == BridgeMode::Live;
+        if was_live {
+            state.activate(BridgeMode::Live, live, incoming, None, None, false);
+        }
+        return Err((StatusCode::BAD_REQUEST, error.to_string()));
+    }
+    state.activate(
+        BridgeMode::Live,
+        live,
+        incoming,
+        Some(ports.input),
+        Some(ports.output),
+        true,
+    );
+    Ok(Json(state.status()))
+}
+
+async fn midi_disconnect(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
+    let _guard = state.switch_lock.lock().await;
+    state.release_all_touches();
+    state.live.disconnect();
+    let live = state.live.clone();
+    let incoming = live.subscribe();
+    state.activate(BridgeMode::Live, live, incoming, None, None, false);
+    Json(state.status())
+}
+
+async fn midi_demo(State(state): State<Arc<BridgeState>>) -> Json<MidiStatus> {
+    let _guard = state.switch_lock.lock().await;
+    state.release_all_touches();
+    let demo: Arc<dyn MidiTransport> = Arc::new(DemoRigAdapter::default());
+    let incoming = demo.subscribe();
+    state.activate(BridgeMode::Demo, demo, incoming, None, None, true);
+    Json(state.status())
 }
 
 pub async fn serve(config: BridgeConfig) -> io::Result<()> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.port)).await?;
     let port = listener.local_addr()?.port();
     println!(
-        "GigKrew Demo Rig: http://localhost:{port} (use this laptop's LAN IP from another device)"
+        "GigKrew Bridge: http://localhost:{port} (use this laptop's LAN IP from another device)"
     );
     let state = BridgeState::new(config.mode, config.transport, config.web_dir);
+    if let Some((input, output)) = config.midi_ports {
+        state
+            .live
+            .connect(&input, &output)
+            .map_err(io::Error::other)?;
+        *state.selection.lock().unwrap() = Selection {
+            mode: BridgeMode::Live,
+            connected: true,
+            input: Some(input),
+            output: Some(output),
+        };
+    }
     axum::serve(listener, build_router(state)).await
 }
 

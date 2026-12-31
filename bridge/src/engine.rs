@@ -48,6 +48,7 @@ impl MixerEngine {
     pub fn apply_midi(&mut self, frame: &[u8], now_ms: u64) -> MidiEffect {
         use mcu::Message;
 
+        let reply_frames = mcu::handshake_reply(frame).into_iter().collect();
         let state_changed = match mcu::decode(frame) {
             Some(Message::Fader { fader, position }) if !self.touch_active(fader, now_ms) => {
                 replace(&mut self.positions[fader as usize], position)
@@ -79,6 +80,7 @@ impl MixerEngine {
         };
         MidiEffect {
             state_changed,
+            reply_frames,
             ..MidiEffect::default()
         }
     }
@@ -182,6 +184,49 @@ fn level(position: u16) -> FaderSnapshot {
 // The Demo Rig speaks the same MCU codec from the DAW side of the seam.
 pub(crate) mod mcu {
     use super::*;
+
+    pub(crate) fn handshake_reply(frame: &[u8]) -> Option<MidiFrame> {
+        let [
+            0xF0,
+            0,
+            0,
+            0x66,
+            device @ (0x10 | 0x14 | 0x15),
+            command,
+            payload @ ..,
+            0xF7,
+        ] = frame
+        else {
+            return None;
+        };
+        let mut reply = vec![0xF0, 0, 0, 0x66, *device];
+        match (*command, payload) {
+            (0x00, []) => reply
+                .extend_from_slice(&[0x01, b'G', b'I', b'G', b'K', b'R', b'E', b'W', 1, 2, 3, 4]),
+            (0x01, [serial @ .., l1, l2, l3, l4])
+                if serial.len() == 7 && payload.iter().all(|b| *b < 128) =>
+            {
+                let (a, b, c, d) = (
+                    i32::from(*l1),
+                    i32::from(*l2),
+                    i32::from(*l3),
+                    i32::from(*l4),
+                );
+                reply.push(0x02);
+                reply.extend_from_slice(serial);
+                reply.extend_from_slice(&[
+                    ((a + (b ^ 0x0A) - d) & 0x7F) as u8,
+                    (((c >> 4) ^ (a + d)) & 0x7F) as u8,
+                    (((d - (c << 2)) ^ (a | b)) & 0x7F) as u8,
+                    ((b - c + (0xF0 ^ (d << 4))) & 0x7F) as u8,
+                ]);
+            }
+            (0x13, [0]) => reply.extend_from_slice(&[0x14, b'V', b'2', b'.', b'1', b'2']),
+            _ => return None,
+        }
+        reply.push(0xF7);
+        Some(reply)
+    }
 
     pub(crate) enum Message<'a> {
         Fader { fader: u8, position: u16 },

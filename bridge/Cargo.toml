@@ -9,6 +9,7 @@ name = "gigkrew_bridge"
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
+midir = "0.11.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
@@ -20,3 +21,4 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 tokio = { version = "1", features = ["io-util"] }
 tokio-tungstenite = "0.29"
+tower = { version = "0.5.3", features = ["util"] }

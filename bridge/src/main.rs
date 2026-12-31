@@ -4,15 +4,19 @@ use clap::Parser;
 use gigkrew_bridge::{
     protocol::BridgeMode,
     server::{BridgeConfig, serve},
-    transport::demo::DemoRigAdapter,
+    transport::{MidiTransport, demo::DemoRigAdapter, midir::MidirAdapter},
 };
 
 #[derive(Parser)]
-#[command(version, about = "GigKrew Bridge for the Demo Rig")]
+#[command(version, about = "GigKrew Bridge")]
 struct Args {
-    /// Start the built-in Demo Rig (live MIDI is not available yet).
-    #[arg(long, required = true)]
+    /// Start the built-in Demo Rig.
+    #[arg(long, conflicts_with_all = ["midi_in", "midi_out"])]
     demo: bool,
+    #[arg(long, requires = "midi_out")]
+    midi_in: Option<String>,
+    #[arg(long, requires = "midi_in")]
+    midi_out: Option<String>,
     #[arg(long, default_value_t = 8787)]
     port: u16,
     #[arg(long)]
@@ -32,11 +36,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 "Surface build not found; run `npm run build` in web/ or pass --web-dir",
             )
         })?;
+    let mode = if args.demo {
+        BridgeMode::Demo
+    } else {
+        BridgeMode::Live
+    };
+    let transport: Arc<dyn MidiTransport> = if args.demo {
+        Arc::new(DemoRigAdapter::default())
+    } else {
+        Arc::new(MidirAdapter::default())
+    };
     serve(BridgeConfig {
-        mode: BridgeMode::Demo,
+        mode,
         port: args.port,
         web_dir,
-        transport: Arc::new(DemoRigAdapter::default()),
+        transport,
+        midi_ports: args.midi_in.zip(args.midi_out),
     })
     .await?;
     Ok(())

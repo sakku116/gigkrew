@@ -4,6 +4,39 @@ use gigkrew_bridge::{
 };
 
 #[test]
+fn handshake_and_firmware_replies_preserve_device_id() {
+    let mut engine = MixerEngine::new(BridgeMode::Live);
+    for device in [0x10, 0x14, 0x15] {
+        let query = [0xF0, 0, 0, 0x66, device, 0, 0xF7];
+        let reply = &engine.apply_midi(&query, 0).reply_frames[0];
+        assert_eq!(&reply[..6], &[0xF0, 0, 0, 0x66, device, 1]);
+        let challenge = [
+            0xF0, 0, 0, 0x66, device, 1, 1, 2, 3, 4, 5, 6, 7, 0x11, 0x22, 0x33, 0x44, 0xF7,
+        ];
+        assert_eq!(
+            engine.apply_midi(&challenge, 0).reply_frames,
+            vec![vec![
+                0xF0, 0, 0, 0x66, device, 2, 1, 2, 3, 4, 5, 6, 7, 0x75, 0x56, 0x4B, 0x1F, 0xF7
+            ]]
+        );
+        assert_eq!(
+            engine
+                .apply_midi(&[0xF0, 0, 0, 0x66, device, 0x13, 0, 0xF7], 0)
+                .reply_frames,
+            vec![vec![
+                0xF0, 0, 0, 0x66, device, 0x14, b'V', b'2', b'.', b'1', b'2', 0xF7
+            ]]
+        );
+        assert!(
+            engine
+                .apply_midi(&[0xF0, 0, 0, 0x66, device, 3, 0xF7], 0)
+                .reply_frames
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn pitch_bend_round_trips_for_every_fader_including_master() {
     let mut outgoing = MixerEngine::new(BridgeMode::Demo);
     let mut incoming = MixerEngine::new(BridgeMode::Live);

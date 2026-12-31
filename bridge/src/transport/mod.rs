@@ -1,12 +1,13 @@
 pub mod demo;
 pub mod fake;
+pub mod midir;
 
 use std::{error::Error, fmt};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub type MidiFrame = Vec<u8>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PortInventory {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
@@ -16,6 +17,8 @@ pub struct PortInventory {
 pub enum TransportError {
     UnknownPorts,
     Disconnected,
+    FeedbackLoop,
+    Backend,
 }
 
 impl fmt::Display for TransportError {
@@ -23,6 +26,10 @@ impl fmt::Display for TransportError {
         f.write_str(match self {
             Self::UnknownPorts => "Choose a valid MIDI input and a separate output",
             Self::Disconnected => "MIDI transport is disconnected",
+            Self::FeedbackLoop => {
+                "Input and output must be different to prevent a MIDI feedback loop"
+            }
+            Self::Backend => "Could not open MIDI ports",
         })
     }
 }

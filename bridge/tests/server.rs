@@ -299,3 +299,130 @@ async fn rejected_second_surface_drag_resyncs_on_release() {
     .await;
     assert_eq!(snapshot(&mut second).await.strips[0].fader.position, 10_000);
 }
+
+#[tokio::test]
+async fn midi_setup_routes_validate_and_switch_with_snapshot_updates() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let live = Arc::new(FakeMidiTransport::default());
+    let demo = Arc::new(DemoRigAdapter::default());
+    let router = build_router(BridgeState::new_with_live(
+        BridgeMode::Demo,
+        demo,
+        live.clone(),
+        PathBuf::new(),
+        true,
+    ));
+    let mut ws = client(router.clone()).await;
+    assert_eq!(snapshot(&mut ws).await.mode, BridgeMode::Demo);
+    async fn request(
+        router: &Router,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> (StatusCode, String) {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+    let (status, body) = request(&router, "GET", "/api/midi/status", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["mode"],
+        "demo"
+    );
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/api/midi/connect",
+        r#"{"input":"same","output":"same"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("feedback loop"));
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/api/midi/connect",
+        r#"{"input":"Fake MIDI input","output":"Fake MIDI output"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["connected"],
+        true
+    );
+    assert_eq!(snapshot(&mut ws).await.mode, BridgeMode::Live);
+    command(
+        &mut ws,
+        RigCommand::FaderTouch {
+            fader: 0,
+            touched: true,
+        },
+    )
+    .await;
+    timeout(DEADLINE, async {
+        loop {
+            if !live.take_sent().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let (_, body) = request(&router, "POST", "/api/midi/disconnect", "").await;
+    assert_eq!(live.take_sent(), vec![vec![0x90, 0x68, 0]]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["connected"],
+        false
+    );
+    assert_eq!(snapshot(&mut ws).await.mode, BridgeMode::Live);
+    let (_, body) = request(&router, "POST", "/api/midi/demo", "").await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["mode"],
+        "demo"
+    );
+    let current = snapshot(&mut ws).await;
+    assert_eq!(current.mode, BridgeMode::Demo);
+    assert_eq!(current.strips[0].scribble_top, "Kick   ");
+}
+
+#[tokio::test]
+async fn bridge_sends_handshake_replies_to_transport() {
+    let (router, transport) = fake_bridge();
+    let _ws = client(router).await;
+    transport.inject(vec![0xF0, 0, 0, 0x66, 0x14, 0x13, 0, 0xF7]);
+    timeout(DEADLINE, async {
+        loop {
+            let sent = transport.take_sent();
+            if !sent.is_empty() {
+                assert_eq!(
+                    sent,
+                    vec![vec![
+                        0xF0, 0, 0, 0x66, 0x14, 0x14, b'V', b'2', b'.', b'1', b'2', 0xF7
+                    ]]
+                );
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
