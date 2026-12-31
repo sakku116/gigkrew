@@ -1098,13 +1098,7 @@ h1 {
   grid-template-rows: min-content min-content minmax(210px, 1fr) min-content;
   gap: 6px;
   padding: 6px 6px 5px;
-  border-top: 4px solid var(--track-color, #495a63);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--track-color, transparent) 16%, var(--chassis-top)) 0%,
-    var(--chassis) 24%,
-    var(--chassis-bottom) 100%
-  );
+  background: linear-gradient(180deg, var(--chassis-top) 0%, var(--chassis) 24%, var(--chassis-bottom) 100%);
   position: relative;
 }
 .reaper-master {
@@ -1119,47 +1113,10 @@ h1 {
 }
 .reaper-strip[data-selected='true'] {
   border-color: #4b6138;
-  border-top-color: var(--track-color, var(--signal));
   box-shadow: inset 0 0 0 1px #cdf68033;
-}
-.reaper-strip[data-folder='true'] {
-  border-top: 6px solid var(--track-color, var(--warning));
-  box-shadow: inset 0 1px 0 #ffffff1f;
 }
 .reaper-strip[data-depth]:not([data-depth='0']) {
   margin-top: var(--folder-indent, 26px);
-  border-left: 4px solid var(--folder-color, #6f94aa);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--track-color, var(--folder-color, transparent)) 12%, #13191d) 0%,
-    #11161a 24%,
-    #0d1216 100%
-  );
-}
-.reaper-strip[data-depth]:not([data-depth='0'])::before {
-  content: '';
-  position: absolute;
-  top: calc(-1 * var(--folder-indent, 26px));
-  left: -8px;
-  right: -4px;
-  height: 8px;
-  border-radius: 2px 2px 0 0;
-  background: color-mix(in srgb, var(--folder-color, #6f94aa) 72%, #1d272e);
-  box-shadow: inset 0 1px 0 #ffffff33;
-  pointer-events: none;
-}
-.reaper-strip[data-depth]:not([data-depth='0'])::after {
-  content: '';
-  position: absolute;
-  top: calc(-1 * var(--folder-indent, 26px) + 8px);
-  left: -4px;
-  width: 4px;
-  height: calc(var(--folder-indent, 26px) - 8px);
-  background: color-mix(in srgb, var(--folder-color, #6f94aa) 58%, transparent);
-  pointer-events: none;
-}
-.reaper-strip[data-depth]:not([data-depth='0'])[data-spacer-before='true']::before {
-  left: -4px;
 }
 .reaper-spacer {
   flex: 0 0 36px;
@@ -1172,9 +1129,21 @@ h1 {
   gap: 4px;
   padding: 5px 5px 4px;
   border: 1px solid var(--edge);
+  border-top: 4px solid var(--track-color, #495a63);
   border-radius: 4px;
   background: var(--oled);
   box-shadow: inset 0 2px 4px #000000b3;
+}
+.reaper-header[data-has-color='true'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--track-color) 18%, var(--oled)) 0%,
+    var(--oled) 100%
+  );
+}
+.reaper-strip[data-folder='true'] .reaper-header {
+  border-top-width: 5px;
+  border-top-color: var(--track-color, var(--warning));
 }
 .reaper-master-header {
   border-color: var(--signal);
