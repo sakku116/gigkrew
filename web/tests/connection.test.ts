@@ -227,4 +227,20 @@ describe('reconnect and Access Gate', () => {
     expect(latest?.snapshot).toEqual(seed);
     rig.disconnect();
   });
+
+  it('invokes browser fetch unbound so Window.fetch never throws Illegal invocation', async () => {
+    const adapter = new FakeSocketAdapter();
+    const schedule = vi.fn();
+    async function strictWindowFetch(this: unknown): Promise<Response> {
+      if (this !== undefined) throw new TypeError('Illegal invocation');
+      return new Response(JSON.stringify({ auth_required: true, authenticated: false }));
+    }
+    const rig = new RigConnection(adapter, () => {}, { fetch: strictWindowFetch as typeof fetch, schedule });
+    let latest: RigState | undefined;
+    rig.subscribe(state => { latest = state; });
+    rig.connect('ws://test/ws');
+    await vi.waitFor(() => expect(latest?.status).toBe('auth_required'));
+    expect(schedule).not.toHaveBeenCalled();
+    rig.disconnect();
+  });
 });

@@ -99,7 +99,8 @@ export class RigConnection {
 
   private async checkAuth(generation: number): Promise<void> {
     try {
-      const response = await this.options.fetch!('/api/auth/status', { headers: this.authHeaders() });
+      const fetchFn = this.options.fetch!;
+      const response = await fetchFn('/api/auth/status', { headers: this.authHeaders() });
       if (this.generation !== generation || this.stopped) return;
       if (response.status === 401) { this.requireAuth(); return; }
       if (!response.ok) throw new Error('Auth status unavailable');
@@ -136,15 +137,19 @@ export class RigConnection {
     this.resetSocket();
     this.update({ status: 'reconnecting', error, snapshot: null });
     const delay = Math.min(500 * 2 ** this.retry++, 5000);
-    this.retryTimer = (this.options.schedule ?? setTimeout)(() => this.attempt(true), delay);
+    const schedule = this.options.schedule ?? setTimeout;
+    this.retryTimer = schedule(() => this.attempt(true), delay);
   }
 
   private clearRetry(): void {
-    if (this.retryTimer !== undefined) (this.options.cancel ?? clearTimeout)(this.retryTimer);
+    const cancel = this.options.cancel ?? clearTimeout;
+    if (this.retryTimer !== undefined) cancel(this.retryTimer);
     this.retryTimer = undefined;
   }
 
   private requireAuth(): void {
+    this.token = null;
+    this.options.storage?.removeItem('gigkrew_token');
     this.clearRetry();
     this.resetSocket();
     this.update({ status: 'auth_required', snapshot: null, error: null });
@@ -158,13 +163,15 @@ export class RigConnection {
     const headers = new Headers(init.headers);
     if (this.token) headers.set('Authorization', `Bearer ${this.token}`);
     const generation = this.generation;
-    const response = await (this.options.fetch ?? fetch)(path, { ...init, headers });
+    const fetchFn = this.options.fetch ?? fetch;
+    const response = await fetchFn(path, { ...init, headers });
     if (response.status === 401 && generation === this.generation && !this.stopped) this.requireAuth();
     return response;
   }
 
   async login(pin: string): Promise<boolean> {
-    const response = await (this.options.fetch ?? fetch)('/api/auth/login', {
+    const fetchFn = this.options.fetch ?? fetch;
+    const response = await fetchFn('/api/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
     });
     if (!response.ok) return false;
