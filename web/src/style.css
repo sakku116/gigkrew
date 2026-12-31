@@ -1055,7 +1055,7 @@ h1 {
 .reaper-strip {
   flex: 0 0 118px;
   width: 118px;
-  grid-template-rows: min-content min-content minmax(210px, 1fr) min-content;
+  grid-template-rows: min-content min-content minmax(210px, 1fr);
   gap: 6px;
   padding: 6px 6px 5px;
   background: var(--chassis);
@@ -1770,7 +1770,7 @@ h1 {
   .scribble { padding-block: 3px; }
   .fader-control { min-height: 86px; }
   .reaper-strip {
-    grid-template-rows: min-content min-content minmax(126px, 1fr) min-content;
+    grid-template-rows: min-content min-content minmax(126px, 1fr);
     gap: 4px;
   }
   .reaper-fader-control {
@@ -1778,25 +1778,394 @@ h1 {
   }
 }
 
-@media (orientation: portrait) and (max-width: 720px) {
-  .reaper-deck {
-    grid-template-columns: minmax(102px, 116px) minmax(0, 1fr);
-  }
-  .reaper-strip {
-    flex: 0 0 108px;
-    width: 108px;
-  }
-  .reaper-buttons {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .reaper-buttons .strip-button,
-  .reaper-master-actions .strip-button {
-    min-height: 34px;
-    font-size: 10.5px;
-  }
-  .reaper-fader-control {
-    min-height: 168px;
-  }
+/* Mobile collapsible TopBar pill & overlay */
+.surface[data-mobile-reaper='true'] {
+  height: 100dvh;
+  overflow: hidden;
+}
+.app-fab {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  z-index: 22;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--signal-edge);
+  background: #141c17;
+  color: var(--signal);
+  font: 700 11px var(--mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 4px 12px #00000088;
+}
+.app-fab svg { width: 11px; height: 11px; }
+.app-fab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--play-led);
+}
+.app-fab[data-playing='true'] .app-fab-dot {
+  background: var(--signal);
+  box-shadow: 0 0 6px var(--signal);
+}
+.app-fab[data-open='true'] {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--ink);
+}
+.app-fab[data-open='true'] .app-fab-dot { background: var(--ink); }
+
+.top-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 21;
+  background: #06090da8;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.top-overlay-sheet {
+  width: 100%;
+  box-shadow: 0 12px 28px #00000099;
+}
+
+/* Icon-only folder chevron */
+.reaper-chev {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid #6b552c;
+  background: var(--warning-bg);
+  color: var(--warning);
+  display: inline-grid;
+  place-items: center;
+}
+.reaper-chev svg { width: 12px; height: 12px; }
+.reaper-chev[data-collapsed='true'] {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--ink);
+}
+
+/* Phone Landscape: 1-line stretched strips + full-height vertical faders */
+.reaper-landscape {
+  padding: 6px 6px 6px;
+  min-height: 0;
+}
+.reaper-deck[data-compact='true'] {
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 5px;
+}
+.reaper-landscape .reaper-rail {
+  padding-right: 58px;
+}
+.reaper-strip-compact {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 78px;
+  max-width: 176px;
+  grid-template-rows: min-content min-content minmax(120px, 1fr);
+  gap: 5px;
+  padding: 5px;
+}
+.reaper-master[data-compact='true'] {
+  grid-template-rows: min-content min-content minmax(120px, 1fr);
+  gap: 5px;
+  padding: 5px 4px;
+}
+.reaper-compact-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+}
+.reaper-master-header.reaper-compact-head {
+  width: 100%;
+  justify-content: center;
+  min-height: 34px;
+}
+.reaper-compact-name-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 3px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.reaper-compact-name-btn:not(:disabled):hover {
+  background: #ffffff10;
+  border-color: transparent;
+}
+.reaper-strip-compact .reaper-track-name,
+.reaper-master[data-compact='true'] .reaper-track-name {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  min-height: 0;
+}
+.reaper-strip-compact .reaper-fader-bank {
+  justify-content: center;
+  grid-template-columns: minmax(52px, 84px) 10px;
+}
+.reaper-strip-compact .reaper-fader-control,
+.reaper-master[data-compact='true'] .reaper-fader-control {
+  min-height: 112px;
+}
+.reaper-compact-unlock {
+  min-height: 22px;
+  padding: 2px 5px;
+  font-size: 9px;
+}
+
+.reaper-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 16px;
+}
+.reaper-pill {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--key);
+  color: var(--muted);
+  font: 700 9px var(--mono);
+  line-height: 1.2;
+}
+.reaper-pill.is-mute { background: var(--mute-led); color: var(--ink); }
+.reaper-pill.is-solo { background: var(--solo-led); color: var(--ink); }
+.reaper-pill.is-rec { background: var(--danger); color: var(--ink); }
+.reaper-pill.is-pan { background: #182734; color: #7dd3fc; }
+.reaper-pill.is-fx { background: #162319; color: var(--signal); border: 1px solid var(--signal-edge); }
+
+/* Phone Portrait: Vertical list of full-width horizontal faders + sticky Master bottom */
+.reaper-portrait {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.reaper-portrait-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 46px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.reaper-spacer-v {
+  height: 18px;
+  flex-shrink: 0;
+}
+.reaper-portrait-row {
+  background: var(--chassis);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 7px 9px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.reaper-portrait-row[data-open='true'] {
+  border-color: var(--signal-edge);
+}
+.reaper-portrait-row[data-depth]:not([data-depth='0']) {
+  margin-left: var(--portrait-indent, 18px);
+}
+.reaper-portrait-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 4px solid var(--track-color, #495a63);
+}
+.reaper-portrait-master-head {
+  border-left-color: var(--signal);
+}
+.reaper-portrait-title-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.reaper-portrait-title-btn:not(:disabled):hover {
+  background: #ffffff0e;
+  border-color: transparent;
+}
+.reaper-portrait-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reaper-portrait-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.reaper-portrait-db {
+  min-width: 54px;
+  text-align: right;
+  font: 700 11.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.reaper-portrait-tray {
+  padding-top: 7px;
+  border-top: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.reaper-portrait-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.reaper-portrait-actions .strip-button {
+  min-height: 36px;
+  font-size: 11px;
+}
+.reaper-portrait-master {
+  flex-shrink: 0;
+  padding: 8px 10px max(9px, env(safe-area-inset-bottom));
+  background: #17201c;
+  border-top: 2px solid var(--signal);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.reaper-portrait-mute,
+.reaper-portrait-unlock {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 10.5px;
+}
+
+/* Horizontal Fader (Phone Portrait) */
+.reaper-hfader {
+  position: relative;
+  width: 100%;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--bay);
+}
+.reaper-hfader[data-active='true'] { border-color: var(--signal-edge); }
+.reaper-hfader-travel {
+  position: absolute;
+  inset: 0 14px;
+  pointer-events: none;
+}
+.reaper-hfader-slot {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: #080b0f;
+}
+.reaper-hfader-fill {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: #4e6174;
+}
+.reaper-portrait-master .reaper-hfader-fill { background: #5a7a3a; }
+.reaper-hfader-unity {
+  position: absolute;
+  left: 70.8%;
+  top: 5px;
+  bottom: 5px;
+  width: 1.5px;
+  background: var(--signal);
+  opacity: .65;
+}
+.reaper-hfader-cap {
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 5px;
+  border: 1px solid #aebbc9;
+  background: #d0dae4;
+  box-shadow: 0 2px 5px #06090b88;
+}
+.reaper-hfader-cap::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #141a22;
+}
+.reaper-portrait-master .reaper-hfader-cap {
+  border-color: var(--signal);
+  background: var(--signal);
+}
+.reaper-hfader input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+/* Quick Track Actions inside TrackInspector (Phone Landscape) */
+.inspector-quick {
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--bay);
+}
+.inspector-quick-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.inspector-quick-master {
+  grid-template-columns: 1fr;
+}
+.inspector-quick-btns .strip-button {
+  min-height: 36px;
+  font-size: 11.5px;
 }
 
 @media (prefers-reduced-motion: reduce) {

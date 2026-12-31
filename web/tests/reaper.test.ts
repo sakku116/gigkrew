@@ -80,6 +80,7 @@ import type {
   RigCommand,
 } from '../src/protocol';
 import { ReaperDeck } from '../src/ui/ReaperDeck';
+import { TopBar } from '../src/ui/TopBar';
 import { TrackInspector, filterFxParams } from '../src/ui/TrackInspector';
 import { FakeSocketAdapter } from './fake-socket';
 
@@ -361,7 +362,7 @@ describe('ReaperDeck UI', () => {
     (fxMaster!.props.onClick as () => void)();
     expect(opened).toEqual([2, 0]);
 
-    // Collapse Drums Bus folder (track 2) -> hides Kick (3) and Snare (4) and shows +2 badge.
+    // Collapse Drums Bus folder (track 2) -> hides Kick (3) and Snare (4) and toggles icon-only chevron.
     const collapseDrums = nodes(tree).find(
       n => n.type === 'button' && n.props['aria-label'] === 'Collapse folder Drums Bus',
     );
@@ -369,7 +370,90 @@ describe('ReaperDeck UI', () => {
     (collapseDrums!.props.onClick as () => void)();
     tree = renderDeck();
     expect(trackStrips().map(s => s.props['data-track'])).toEqual([1, 2, 5, 6]);
-    expect(text(tree)).toContain('+2');
+    const expandDrums = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Expand folder Drums Bus',
+    );
+    expect(expandDrums).toBeDefined();
+    expect(String(expandDrums!.props.title)).toContain('+2');
+  });
+
+  it('renders Phone Landscape compact 1-line strips where tapping track name opens actions/FX', () => {
+    resetHooks();
+    const snap = sampleSnapshot();
+    const opened: number[] = [];
+    const tree = renderRoot(ReaperDeck, {
+      snapshot: snap,
+      disabled: false,
+      locked: false,
+      layout: 'phone-landscape',
+      send: () => {},
+      openInspector: t => opened.push(t),
+    });
+    expect(nodes(tree).filter(n => String(n.props.class ?? '').includes('reaper-strip-compact'))).toHaveLength(6);
+    const kickHeader = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Open actions and FX for Kick Drum In',
+    );
+    expect(kickHeader).toBeDefined();
+    (kickHeader!.props.onClick as () => void)();
+    expect(opened).toEqual([3]);
+  });
+
+  it('renders Phone Portrait horizontal faders with sticky bottom Master and tap-header inline tray', () => {
+    resetHooks();
+    const snap = sampleSnapshot();
+    snap.tracks[5] = { ...snap.tracks[5], spacer_before: true };
+    const opened: number[] = [];
+    const renderPortrait = () => renderRoot(ReaperDeck, {
+      snapshot: snap,
+      disabled: false,
+      locked: false,
+      layout: 'phone-portrait',
+      send: () => {},
+      openInspector: t => opened.push(t),
+    });
+
+    let tree = renderPortrait();
+    expect(nodes(tree).filter(n => n.props.class === 'reaper-hfader')).toHaveLength(7); // 6 tracks + Master
+    expect(nodes(tree).filter(n => n.props.class === 'reaper-spacer-v')).toHaveLength(1);
+    expect(nodes(tree).find(n => n.props.class === 'reaper-portrait-tray')).toBeUndefined();
+
+    const headerBtn = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Toggle controls for Kick Drum In',
+    );
+    expect(headerBtn).toBeDefined();
+    (headerBtn!.props.onClick as () => void)();
+    tree = renderPortrait();
+    expect(nodes(tree).find(n => n.props.class === 'reaper-portrait-tray')).toBeDefined();
+
+    const fxBtn = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Open FX and Sends for Kick Drum In',
+    );
+    expect(fxBtn).toBeDefined();
+    (fxBtn!.props.onClick as () => void)();
+    expect(opened).toEqual([3]);
+  });
+
+  it('hides Markers controls in REAPER mode TopBar', () => {
+    resetHooks();
+    const snap = sampleSnapshot();
+    const tree = renderRoot(TopBar, {
+      state: { status: 'connected', snapshot: null, reaperSnapshot: snap, error: null },
+      disabled: false,
+      reconnect: () => {},
+      send: () => {},
+      midiLabel: 'REAPER',
+      openSetup: () => {},
+      markersOpen: false,
+      toggleMarkers: () => {},
+      detailMode: null,
+      panelOpen: false,
+      togglePanel: () => {},
+      locked: false,
+      toggleLock: () => {},
+    });
+    expect(text(tree)).not.toContain('Markers');
+    expect(nodes(tree).find(n => n.props['aria-label'] === 'Previous Marker')).toBeUndefined();
+    expect(nodes(tree).find(n => n.props['aria-label'] === 'Next Marker')).toBeUndefined();
   });
 });
 

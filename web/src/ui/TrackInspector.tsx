@@ -10,7 +10,10 @@ import type {
   ReaperFxInfo,
   ReaperFxParam,
   ReaperFxParamResult,
+  ReaperMasterSnapshot,
   ReaperSendSnapshot,
+  ReaperTrackSnapshot,
+  RigCommand,
 } from '../protocol';
 import { HoldButton } from './HoldButton';
 import { ReaperPan } from './ReaperDeck';
@@ -111,6 +114,11 @@ export interface TrackInspectorProps {
   sendCount: number;
   fxBridgeReady: boolean;
   locked: boolean;
+  disabled?: boolean;
+  trackState?: ReaperTrackSnapshot | null;
+  masterState?: ReaperMasterSnapshot | null;
+  showQuickControls?: boolean;
+  send?: (command: RigCommand) => void;
   request: RequestFn;
   close(): void;
 }
@@ -122,6 +130,11 @@ export function TrackInspector({
   sendCount,
   fxBridgeReady,
   locked,
+  disabled = false,
+  trackState = null,
+  masterState = null,
+  showQuickControls = false,
+  send,
   request,
   close,
 }: TrackInspectorProps) {
@@ -330,10 +343,10 @@ export function TrackInspector({
     void flushSend(sendIndex);
   }
 
-  const trackBadge = track === 0 ? 'MST' : String(track).padStart(2, '0');
   const filteredParams = filterFxParams(params, paramFilter);
   const effectiveSendCount = sends.length > 0 ? sends.length : sendCount;
   const muteRule = guardRule(locked, 'mute');
+  const btnBlocked = disabled || guardRule(locked, 'strip_button') === 'blocked';
 
   return (
     <div class="inspector-backdrop" onClick={close}>
@@ -349,13 +362,73 @@ export function TrackInspector({
         <div class="inspector-color-bar" aria-hidden="true" />
         <header class="inspector-header">
           <div class="inspector-title-wrap">
-            <span class="inspector-track-badge">{trackBadge}</span>
+            {track === 0 && <span class="inspector-track-badge">MST</span>}
             <h2 id="inspector-title">{name}</h2>
           </div>
           <button type="button" class="setup-close" onClick={close} aria-label="Close track inspector">
             Close
           </button>
         </header>
+
+        {showQuickControls && send && trackState && (
+          <div class="inspector-quick">
+            <div class="inspector-quick-btns">
+              <button
+                type="button"
+                class="led strip-button rec"
+                data-led={trackState.rec_arm ? 'on' : 'off'}
+                aria-pressed={trackState.rec_arm}
+                disabled={btnBlocked}
+                onClick={() => send({ type: 'reaper', action: { type: 'toggle_rec_arm', track } })}
+              >
+                Rec
+              </button>
+              <button
+                type="button"
+                class="led strip-button solo"
+                data-led={trackState.solo ? 'on' : 'off'}
+                aria-pressed={trackState.solo}
+                disabled={btnBlocked}
+                onClick={() => send({ type: 'reaper', action: { type: 'toggle_solo', track } })}
+              >
+                Solo
+              </button>
+              <HoldButton
+                label="Mute"
+                accessibleLabel={`Mute, ${name}`}
+                className="led strip-button mute"
+                led={trackState.mute ? 'on' : 'off'}
+                pressed={trackState.mute}
+                disabled={disabled || muteRule === 'blocked'}
+                hold={muteRule === 'hold'}
+                action={() => send({ type: 'reaper', action: { type: 'toggle_mute', track } })}
+              />
+            </div>
+            <ReaperPan
+              pan={trackState.pan}
+              label={`${name} Pan`}
+              disabled={btnBlocked}
+              onChange={(pan, touch_end) => send({ type: 'reaper', action: { type: 'set_pan', track, pan, touch_end } })}
+            />
+          </div>
+        )}
+
+        {showQuickControls && send && track === 0 && masterState && (
+          <div class="inspector-quick">
+            <div class="inspector-quick-btns inspector-quick-master">
+              <HoldButton
+                label="Mute Master"
+                accessibleLabel="Mute Master"
+                className="led strip-button mute"
+                led={masterState.mute ? 'on' : 'off'}
+                pressed={masterState.mute}
+                disabled={disabled || muteRule === 'blocked'}
+                hold={muteRule === 'hold'}
+                action={() => send({ type: 'reaper', action: { type: 'toggle_mute', track: 0 } })}
+              />
+            </div>
+          </div>
+        )}
 
         <div class="inspector-tabs" role="tablist" aria-label="Track Inspector Sections">
           <button

@@ -38,6 +38,7 @@ interface Props {
   togglePanel(): void;
   locked: boolean;
   toggleLock(): void;
+  onClose?: () => void;
 }
 
 export function TopBar({
@@ -54,6 +55,7 @@ export function TopBar({
   togglePanel,
   locked,
   toggleLock,
+  onClose,
 }: Props) {
   const reaper = state.reaperSnapshot ?? null;
   const mode = reaper
@@ -138,23 +140,10 @@ export function TopBar({
           </div>
           {reaper ? (
             <div class="transport-buttons" aria-label="Transport" role="group">
-              {reaperTransport('prev_marker', 'Previous Marker', '|\u25c0')}
               {reaperTransport('stop', 'Stop', '\u25a0', !reaper.transport.playing && !reaper.transport.paused && !reaper.transport.recording ? 'on' : 'off', 'stop')}
               {reaperTransport('play', 'Play', '\u25b6', reaper.transport.playing ? 'on' : reaper.transport.paused ? 'flash' : 'off', 'play')}
               {reaperTransport('record', 'Record', '\u25cf', reaper.transport.recording ? 'on' : 'off', 'record')}
               {reaperTransport('repeat', 'Repeat', 'RPT', reaper.transport.repeat ? 'on' : 'off', 'marker_mode')}
-              {reaperTransport('next_marker', 'Next Marker', '\u25b6|')}
-              <button
-                type="button"
-                class="led transport-button marker_mode"
-                data-led={markersOpen ? 'on' : 'off'}
-                aria-pressed={markersOpen}
-                aria-label="Markers"
-                disabled={disabled}
-                onClick={toggleMarkers}
-              >
-                Markers{reaper.markers.length > 0 ? ` (${reaper.markers.length})` : ''}
-              </button>
             </div>
           ) : (
             <div class="transport-buttons" aria-label="Transport" role="group">
@@ -191,6 +180,7 @@ export function TopBar({
             <div><b>{mode}</b><small>{statusLabel}</small></div>
           </div>
           {state.status === 'disconnected' && <button type="button" onClick={reconnect}>Reconnect</button>}
+          {onClose && <button type="button" onClick={onClose} aria-label="Hide app top panel">Close</button>}
         </div>
       </div>
       {!reaper && (

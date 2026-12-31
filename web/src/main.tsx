@@ -6,7 +6,7 @@ import type { RigCommand } from './protocol';
 import { DetailOverlay } from './ui/DetailOverlay';
 import { MarkerDrawer } from './ui/MarkerDrawer';
 import { MixerDeck } from './ui/MixerDeck';
-import { ReaperDeck } from './ui/ReaperDeck';
+import { ChevronIcon, ReaperDeck, useReaperLayout } from './ui/ReaperDeck';
 import { TopBar } from './ui/TopBar';
 import { TrackInspector } from './ui/TrackInspector';
 import { SetupModal, getMidiStatus } from './ui/SetupModal';
@@ -30,6 +30,7 @@ function Surface() {
   const [state, setState] = useState<RigState>({ status: 'connecting', snapshot: null, error: null });
   const [midi, setMidi] = useState<MidiStatus | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [topOpen, setTopOpen] = useState(false);
   const [markersOpen, setMarkersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [inspectedTrack, setInspectedTrack] = useState<number | null>(null);
@@ -37,9 +38,11 @@ function Surface() {
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const layout = useReaperLayout();
   const { snapshot } = state;
   const reaperSnapshot = state.reaperSnapshot ?? null;
   const isReaper = reaperSnapshot !== null;
+  const mobileReaper = isReaper && layout !== 'desktop';
   const detailMode = isReaper || !snapshot ? null : snapshot.assign_mode.plugin !== 'off' ? 'plugin'
     : snapshot.assign_mode.send !== 'off' ? 'send' : null;
   useEffect(() => {
@@ -47,7 +50,8 @@ function Surface() {
   }, [detailMode]);
   useEffect(() => {
     if (!isReaper) setInspectedTrack(null);
-  }, [isReaper]);
+    if (!mobileReaper) setTopOpen(false);
+  }, [isReaper, mobileReaper]);
   const markerLed = snapshot?.transport.marker_mode ?? 'off';
   const prevMarkerLed = useRef(markerLed);
   useEffect(() => {
@@ -77,32 +81,66 @@ function Surface() {
     : midi?.mode === 'demo' ? 'DEMO' : midi?.connected ? 'LIVE' : 'NO MIDI';
   const inspectedInfo = isReaper && inspectedTrack !== null
     ? inspectedTrack === 0
-      ? { track: 0, name: 'Master', color: null, sendCount: 0 }
+      ? { track: 0, name: 'Master', color: null, sendCount: 0, trackState: null, masterState: reaperSnapshot.master }
       : (() => {
           const found = reaperSnapshot.tracks.find(t => t.index === inspectedTrack);
           return found
-            ? { track: found.index, name: found.name.trim() || `Track ${found.index}`, color: found.color, sendCount: found.send_count }
+            ? {
+                track: found.index,
+                name: found.name.trim() || `Track ${found.index}`,
+                color: found.color,
+                sendCount: found.send_count,
+                trackState: found,
+                masterState: null,
+              }
             : null;
         })()
     : null;
+  const topBarNode = (
+    <TopBar
+      state={state}
+      disabled={disabled}
+      reconnect={reconnect}
+      send={send}
+      midiLabel={midiLabel}
+      openSetup={() => { setTopOpen(false); setSetupOpen(true); }}
+      markersOpen={markersOpen}
+      toggleMarkers={() => setMarkersOpen(open => !open)}
+      detailMode={detailMode}
+      panelOpen={panelOpen && !!detailMode}
+      togglePanel={() => setPanelOpen(open => !open)}
+      locked={locked}
+      toggleLock={() => setLocked(value => !value)}
+      onClose={mobileReaper ? () => setTopOpen(false) : undefined}
+    />
+  );
   return (
-    <div class="surface" data-locked={locked}>
-      <TopBar
-        state={state}
-        disabled={disabled}
-        reconnect={reconnect}
-        send={send}
-        midiLabel={midiLabel}
-        openSetup={() => setSetupOpen(true)}
-        markersOpen={markersOpen}
-        toggleMarkers={() => setMarkersOpen(open => !open)}
-        detailMode={detailMode}
-        panelOpen={panelOpen && !!detailMode}
-        togglePanel={() => setPanelOpen(open => !open)}
-        locked={locked}
-        toggleLock={() => setLocked(value => !value)}
-      />
-      {markersOpen && (
+    <div class="surface" data-locked={locked} data-mobile-reaper={mobileReaper || undefined}>
+      {mobileReaper ? (
+        <>
+          <button
+            type="button"
+            class="app-fab"
+            data-open={topOpen || undefined}
+            data-playing={reaperSnapshot?.transport.playing || undefined}
+            aria-expanded={topOpen}
+            aria-label={topOpen ? 'Hide app top panel' : 'Show app top panel'}
+            onClick={() => setTopOpen(open => !open)}
+          >
+            <span class="app-fab-dot" aria-hidden="true" />
+            <span>GK</span>
+            <ChevronIcon direction={topOpen ? 'up' : 'down'} />
+          </button>
+          {topOpen && (
+            <div class="top-overlay" onClick={() => setTopOpen(false)}>
+              <div class="top-overlay-sheet" onClick={event => event.stopPropagation()}>
+                {topBarNode}
+              </div>
+            </div>
+          )}
+        </>
+      ) : topBarNode}
+      {!isReaper && markersOpen && (
         <MarkerDrawer
           snapshot={snapshot}
           reaperSnapshot={reaperSnapshot}
@@ -121,6 +159,11 @@ function Surface() {
           sendCount={inspectedInfo.sendCount}
           fxBridgeReady={reaperSnapshot.fx_bridge_ready}
           locked={locked}
+          disabled={disabled}
+          trackState={inspectedInfo.trackState}
+          masterState={inspectedInfo.masterState}
+          showQuickControls={layout === 'phone-landscape'}
+          send={send}
           request={request}
           close={() => setInspectedTrack(null)}
         />
@@ -188,6 +231,7 @@ function Surface() {
           snapshot={reaperSnapshot}
           disabled={disabled}
           locked={locked}
+          layout={layout}
           send={send}
           openInspector={setInspectedTrack}
         />
