@@ -1,16 +1,19 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { MASTER_FADER, STRIP_COUNT, stripButtons } from '../protocol';
 import type { FaderSnapshot, MixerSnapshot, RigCommand, StripSnapshot } from '../protocol';
 import { Fader } from './Fader';
+import { guardRule } from '../guard';
+import { HoldButton } from './HoldButton';
 
 interface Controls {
   disabled: boolean;
+  locked: boolean;
   send(command: RigCommand): void;
 }
 
 const labels = { rec: 'Rec', solo: 'Solo', mute: 'Mute', select: 'Select' };
 
-export function ChannelStrip({ strip, index, disabled, send }: Controls & { strip?: StripSnapshot; index: number }) {
+export function ChannelStrip({ strip, index, disabled, locked, send }: Controls & { strip?: StripSnapshot; index: number }) {
   const name = strip?.scribble_top.trim() || `Strip ${index + 1}`;
   return (
     <section class="strip" aria-label={name} data-selected={strip?.select === 'on'}>
@@ -20,36 +23,39 @@ export function ChannelStrip({ strip, index, disabled, send }: Controls & { stri
       </div>
       <div class="strip-buttons">
         {stripButtons.map(kind => (
-          <button
-            key={kind}
-            type="button"
-            class={`led strip-button ${kind}`}
-            data-led={strip?.[kind] ?? 'off'}
-            aria-label={`${labels[kind]}, ${name}`}
-            aria-pressed={strip ? strip[kind] !== 'off' : false}
-            disabled={disabled}
-            onClick={() => send({ type: 'button', button: { kind, strip: index } })}
-          >{labels[kind]}</button>
+          <HoldButton key={kind} label={labels[kind]} accessibleLabel={`${labels[kind]}, ${name}`} className={`led strip-button ${kind}`}
+            led={strip?.[kind] ?? 'off'} pressed={strip ? strip[kind] !== 'off' : false}
+            disabled={disabled || guardRule(locked, kind === 'mute' ? 'mute' : 'strip_button') === 'blocked'}
+            hold={guardRule(locked, kind === 'mute' ? 'mute' : 'strip_button') === 'hold'}
+            action={() => send({ type: 'button', button: { kind, strip: index } })} />
         ))}
       </div>
-      <Fader fader={index} label={`${name} Fader`} level={strip?.fader} disabled={disabled} send={send} />
+      <Fader fader={index} label={`${name} Fader`} level={strip?.fader} disabled={disabled || guardRule(locked, 'strip_fader') === 'blocked'} send={send} />
       <div class="strip-index">{String(index + 1).padStart(2, '0')}</div>
     </section>
   );
 }
 
-export function MasterStrip({ level, disabled, send }: Controls & { level?: FaderSnapshot }) {
+export function MasterStrip({ level, disabled, locked, send }: Controls & { level?: FaderSnapshot }) {
+  const [permitted, setPermitted] = useState(false);
+  useEffect(() => { setPermitted(false); }, [locked, disabled]);
   return (
     <section class="strip master" aria-label="Master">
       <div class="scribble"><span>Master</span><small>OUTPUT</small></div>
-      <div class="master-scale" aria-hidden="true"><span>OUTPUT</span>MASTER BUS</div>
-      <Fader fader={MASTER_FADER} label="Master Fader" level={level} disabled={disabled} send={send} />
+      <div class="master-scale"><span>OUTPUT</span>MASTER BUS
+        {locked && <HoldButton label={permitted ? 'Master unlocked' : 'Hold to unlock Master'} disabled={disabled}
+          hold action={() => setPermitted(true)} />}
+      </div>
+      <Fader fader={MASTER_FADER} label="Master Fader" level={level} disabled={disabled || (locked && !permitted)} send={command => {
+        send(command);
+        if (locked && command.type === 'fader_touch' && !command.touched) setPermitted(false);
+      }} />
       <div class="strip-index">MST</div>
     </section>
   );
 }
 
-export function MixerDeck({ snapshot, disabled, send }: Controls & { snapshot: MixerSnapshot | null }) {
+export function MixerDeck({ snapshot, disabled, locked, send }: Controls & { snapshot: MixerSnapshot | null }) {
   const [half, setHalf] = useState(0);
   return (
     <main class="mixer" aria-label="Mixer Deck">
@@ -66,11 +72,11 @@ export function MixerDeck({ snapshot, disabled, send }: Controls & { snapshot: M
           <div class="strip-group" data-group={group} key={group}>
             {Array.from({ length: STRIP_COUNT / 2 }, (_, i) => {
               const index = group * (STRIP_COUNT / 2) + i;
-              return <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} send={send} key={index} />;
+              return <ChannelStrip strip={snapshot?.strips[index]} index={index} disabled={disabled} locked={locked} send={send} key={index} />;
             })}
           </div>
         ))}
-        <MasterStrip level={snapshot?.master} disabled={disabled} send={send} />
+        <MasterStrip level={snapshot?.master} disabled={disabled} locked={locked} send={send} />
       </div>
     </main>
   );

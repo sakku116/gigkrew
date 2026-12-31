@@ -4,7 +4,7 @@ use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use gigkrew_bridge::{
     protocol::{BridgeMode, ButtonId, LedState, MixerSnapshot, RigCommand, ServerEvent, Wire},
-    server::{BridgeState, build_router},
+    server::{AccessGate, BridgeState, build_router, render_qr},
     transport::{demo::DemoRigAdapter, fake::FakeMidiTransport},
 };
 use hyper::server::conn::http1;
@@ -25,6 +25,10 @@ fn fake_bridge() -> (Router, Arc<FakeMidiTransport>) {
 }
 
 async fn client(router: Router) -> WebSocketStream<DuplexStream> {
+    client_url(router, "ws://localhost/ws").await
+}
+
+async fn client_url(router: Router, url: &str) -> WebSocketStream<DuplexStream> {
     let (client, server) = tokio::io::duplex(16 * 1024);
     tokio::spawn(async move {
         http1::Builder::new()
@@ -33,7 +37,7 @@ async fn client(router: Router) -> WebSocketStream<DuplexStream> {
             .await
             .unwrap();
     });
-    let (ws, _) = timeout(DEADLINE, client_async("ws://localhost/ws", client))
+    let (ws, _) = timeout(DEADLINE, client_async(url, client))
         .await
         .unwrap()
         .unwrap();
@@ -425,4 +429,150 @@ async fn bridge_sends_handshake_replies_to_transport() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn access_gate_protects_routes_and_accepts_pin_cookie_and_token() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let state = BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    )
+    .with_access_gate(AccessGate::enabled(Some("1234".into())).unwrap());
+    let router = build_router(state);
+    for path in [
+        "/ws",
+        "/api/midi/status",
+        "/api/midi/connect",
+        "/api/midi/unknown",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let status = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(status.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"auth_required": true, "authenticated": false})
+    );
+    let request = |pin: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"pin":"{pin}"}}"#)))
+            .unwrap()
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("0000"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = router.clone().oneshot(request("1234")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax") && cookie.contains("Path=/")
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let token = json["token"].as_str().unwrap();
+    let mut ws = client_url(router.clone(), &format!("ws://localhost/ws?token={token}")).await;
+    assert_eq!(snapshot(&mut ws).await.mode, BridgeMode::Live);
+    for request in [
+        Request::builder()
+            .uri(format!("/api/midi/status?token={token}"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::builder()
+            .uri("/api/midi/status")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::builder()
+            .uri("/api/midi/status")
+            .header("cookie", cookie.split(';').next().unwrap())
+            .body(Body::empty())
+            .unwrap(),
+    ] {
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::OK
+        );
+    }
+    for _ in 0..5 {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request("0000"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("1234"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let token_login = Request::builder()
+        .method("POST")
+        .uri("/api/auth/login")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(r#"{{"token":"{token}"}}"#)))
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(token_login).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/ws")
+                .header("host", "gigkrew.local:8787")
+                .header("origin", "https://attacker.example")
+                .header("cookie", cookie.split(';').next().unwrap())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        !render_qr(&format!("http://localhost:8787/?token={token}"))
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -10,22 +10,24 @@ export interface MidiStatus {
 
 export const feedbackLoop = (input: string, output: string) => input !== '' && input === output;
 
-export async function getMidiStatus(): Promise<MidiStatus> {
-  const response = await fetch('/api/midi/status');
+type Request = (path: string, init?: RequestInit) => Promise<Response>;
+
+export async function getMidiStatus(request: Request = fetch): Promise<MidiStatus> {
+  const response = await request('/api/midi/status');
   if (!response.ok) throw new Error('Could not load MIDI status');
   return response.json();
 }
 
-interface Props { status: MidiStatus | null; update(status: MidiStatus): void; close(): void }
+interface Props { status: MidiStatus | null; update(status: MidiStatus): void; close(): void; request: Request; locked: boolean }
 
-export function SetupModal({ status, update, close }: Props) {
+export function SetupModal({ status, update, close, request, locked }: Props) {
   const [input, setInput] = useState(status?.input ?? '');
   const [output, setOutput] = useState(status?.output ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLElement>(null);
   async function refresh() {
-    try { update(await getMidiStatus()); setError(''); } catch (e) { setError(String(e)); }
+    try { update(await getMidiStatus(request)); setError(''); } catch (e) { setError(String(e)); }
   }
   useEffect(() => {
     void refresh();
@@ -46,7 +48,7 @@ export function SetupModal({ status, update, close }: Props) {
   async function action(path: string, body?: object) {
     setBusy(true);
     try {
-      const response = await fetch(`/api/midi/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      const response = await request(`/api/midi/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
       if (!response.ok) throw new Error(await response.text());
       update(await response.json());
       setError('');
@@ -59,13 +61,14 @@ export function SetupModal({ status, update, close }: Props) {
       <p>Create a Loopback Pair: <b>DAW-to-GigKrew</b> for input and <b>GigKrew-to-DAW</b> for output.</p>
       <label>MIDI Input<select value={input} onChange={e => setInput(e.currentTarget.value)}><option value="">Select input</option>{status?.ports.inputs.map(name => <option value={name}>{name}</option>)}</select></label>
       <label>MIDI Output<select value={output} onChange={e => setOutput(e.currentTarget.value)}><option value="">Select output</option>{status?.ports.outputs.map(name => <option value={name}>{name}</option>)}</select></label>
+      {locked && <p>Unlock Guard Mode to change the Rig setup.</p>}
       {loop && <p role="alert">Input and output must be different to prevent a MIDI feedback loop.</p>}
       {error && <p role="alert">{error}</p>}
       <div class="setup-actions">
         <button type="button" disabled={busy} onClick={refresh}>Refresh</button>
-        <button type="button" disabled={busy || !input || !output || loop} onClick={() => action('connect', { input, output })}>Connect</button>
-        <button type="button" disabled={busy} onClick={() => action('disconnect')}>Disconnect</button>
-        <button type="button" disabled={busy} onClick={() => action('demo')}>Switch to Demo Rig</button>
+        <button type="button" disabled={busy || locked || !input || !output || loop} onClick={() => action('connect', { input, output })}>Connect</button>
+        <button type="button" disabled={busy || locked} onClick={() => action('disconnect')}>Disconnect</button>
+        <button type="button" disabled={busy || locked} onClick={() => action('demo')}>Switch to Demo Rig</button>
       </div>
       <p>In REAPER DrivenByMoss, set Main display = 7 characters and VU meters = Mackie. Choose the matching Loopback Pair ports.</p>
     </section>

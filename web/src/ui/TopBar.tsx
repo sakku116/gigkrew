@@ -8,9 +8,11 @@ interface Props {
   send(command: RigCommand): void;
   midiLabel: string;
   openSetup(): void;
+  locked: boolean;
+  toggleLock(): void;
 }
 
-export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup }: Props) {
+export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup, locked, toggleLock }: Props) {
   const mode = state.snapshot?.mode === 'demo' ? 'Demo Rig' : state.snapshot?.mode === 'live' ? 'Live Rig' : 'Bridge';
   const status = state.status === 'connected' && !state.snapshot ? 'Syncing' : state.status;
   function navigation(kind: NavigationButton, label: string, arrow: string) {
@@ -20,7 +22,7 @@ export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup 
         aria-label={label}
         class="led nav-button"
         data-led={state.snapshot?.navigation[kind] ?? 'off'}
-        disabled={disabled}
+        disabled={disabled || locked}
         onClick={() => send({ type: 'button', button: { kind } })}
       >{arrow}</button>
     );
@@ -41,10 +43,11 @@ export function TopBar({ state, disabled, reconnect, send, midiLabel, openSetup 
         </div>
       </div>
       <div class="connection">
+        <button type="button" aria-pressed={locked} class="guard-toggle" onClick={toggleLock}>{locked ? 'Guard locked' : 'Lock'}</button>
         <button type="button" onClick={openSetup} aria-label={`MIDI setup: ${midiLabel}`}>{midiLabel}</button>
         <div class="connection-badge" data-status={status} role="status">
           <span class="status-dot" aria-hidden="true" />
-          <div><b>{mode}</b><small>{status}</small></div>
+          <div><b>{mode}</b><small>{status === 'reconnecting' ? 'Reconnecting...' : status === 'auth_required' ? 'Access Gate' : status.charAt(0).toUpperCase() + status.slice(1)}</small></div>
         </div>
         {state.status === 'disconnected' && <button type="button" onClick={reconnect}>Reconnect</button>}
       </div>
