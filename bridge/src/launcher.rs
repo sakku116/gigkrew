@@ -1,7 +1,11 @@
 use std::{
     net::{Ipv4Addr, UdpSocket},
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -307,13 +311,46 @@ fn tray_pixels() -> Vec<u8> {
 #[derive(Clone, Copy)]
 enum TrayAction {
     Show,
-    Browser,
     Quit,
+}
+
+#[derive(Clone)]
+struct TrayDeps {
+    local_url: String,
+    commands: async_mpsc::UnboundedSender<Command>,
+    status: Arc<Mutex<ServerStatus>>,
+    quitting: Arc<AtomicBool>,
+}
+
+fn trigger_quit(
+    ctx: &egui::Context,
+    commands: &async_mpsc::UnboundedSender<Command>,
+    quitting: &AtomicBool,
+) {
+    if quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = commands.send(Command::Quit);
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(ViewportCommand::Close);
+    ctx.request_repaint();
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(350));
+        std::process::exit(0);
+    });
+}
+
+fn trigger_show(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(ViewportCommand::Focus);
+    ctx.request_repaint();
 }
 
 fn tray(
     ctx: &egui::Context,
     sender: mpsc::Sender<TrayAction>,
+    deps: TrayDeps,
 ) -> Result<TrayIcon, Box<dyn std::error::Error>> {
     let menu = Menu::new();
     let show = MenuItem::new("Show GigKrew", true, None);
@@ -326,18 +363,17 @@ fn tray(
     let wake = ctx.clone();
     let menu_sender = sender.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        let action = if event.id == show_id {
-            Some(TrayAction::Show)
+        if event.id == show_id {
+            let _ = menu_sender.send(TrayAction::Show);
+            trigger_show(&wake);
         } else if event.id == browser_id {
-            Some(TrayAction::Browser)
+            if let Err(error) = open_browser(&deps.local_url) {
+                deps.status.lock().unwrap().error = Some(error);
+                wake.request_repaint();
+            }
         } else if event.id == quit_id {
-            Some(TrayAction::Quit)
-        } else {
-            None
-        };
-        if let Some(action) = action {
-            let _ = menu_sender.send(action);
-            wake.request_repaint();
+            let _ = menu_sender.send(TrayAction::Quit);
+            trigger_quit(&wake, &deps.commands, &deps.quitting);
         }
     }));
     let wake = ctx.clone();
@@ -351,7 +387,7 @@ fn tray(
             }
         ) {
             let _ = sender.send(TrayAction::Show);
-            wake.request_repaint();
+            trigger_show(&wake);
         }
     }));
     Ok(TrayIconBuilder::new()
@@ -369,8 +405,9 @@ type TrayHandle = TrayIcon;
 fn create_tray(
     ctx: &egui::Context,
     sender: mpsc::Sender<TrayAction>,
+    deps: TrayDeps,
 ) -> Result<TrayHandle, String> {
-    tray(ctx, sender).map_err(|e| e.to_string())
+    tray(ctx, sender, deps).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "linux")]
@@ -393,6 +430,7 @@ impl Drop for TrayHandle {
 fn create_tray(
     ctx: &egui::Context,
     sender: mpsc::Sender<TrayAction>,
+    deps: TrayDeps,
 ) -> Result<TrayHandle, String> {
     let ctx = ctx.clone();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -402,7 +440,7 @@ fn create_tray(
             let _ = ready_tx.send(Err(error.to_string()));
             return;
         }
-        let icon = match tray(&ctx, sender) {
+        let icon = match tray(&ctx, sender, deps) {
             Ok(icon) => icon,
             Err(error) => {
                 let _ = ready_tx.send(Err(error.to_string()));
@@ -514,7 +552,7 @@ struct Launcher {
     tray: Option<TrayHandle>,
     tray_events: mpsc::Receiver<TrayAction>,
     visible: bool,
-    quitting: bool,
+    quitting: Arc<AtomicBool>,
     copied: Option<Instant>,
     update_tx: mpsc::Sender<UpdateMessage>,
     update_rx: mpsc::Receiver<UpdateMessage>,
@@ -561,7 +599,14 @@ impl Launcher {
         let helper_available =
             diagnostics.reaper_detected && !diagnostics.reaper_fx_helper_installed;
         let (tray_tx, tray_events) = mpsc::channel();
-        let tray = match create_tray(ctx, tray_tx) {
+        let quitting = Arc::new(AtomicBool::new(false));
+        let tray_deps = TrayDeps {
+            local_url: local_url.clone(),
+            commands: commands.clone(),
+            status: status.clone(),
+            quitting: quitting.clone(),
+        };
+        let tray = match create_tray(ctx, tray_tx, tray_deps) {
             Ok(tray) => Some(tray),
             Err(error) => {
                 eprintln!("System tray unavailable: {error}");
@@ -585,7 +630,7 @@ impl Launcher {
             tray,
             tray_events,
             visible: true,
-            quitting: false,
+            quitting,
             copied: None,
             update_tx,
             update_rx,
@@ -596,9 +641,7 @@ impl Launcher {
         })
     }
     fn quit(&mut self, ctx: &egui::Context) {
-        self.quitting = true;
-        let _ = self.commands.send(Command::Quit);
-        ctx.send_viewport_cmd(ViewportCommand::Close);
+        trigger_quit(ctx, &self.commands, &self.quitting);
     }
     fn browser(&mut self) {
         if let Err(error) = open_browser(&self.local_url) {
@@ -622,14 +665,15 @@ impl eframe::App for Launcher {
             match action {
                 TrayAction::Show => {
                     self.visible = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    trigger_show(ctx);
                 }
-                TrayAction::Browser => self.browser(),
                 TrayAction::Quit => self.quit(ctx),
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.tray.is_some() {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.quitting.load(Ordering::SeqCst)
+            && self.tray.is_some()
+        {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.visible = false;
