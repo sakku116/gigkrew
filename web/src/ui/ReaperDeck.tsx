@@ -484,6 +484,7 @@ function ReaperTrackStrip({
       data-folder={track.is_folder || undefined}
       data-collapsed={collapsed || undefined}
       data-depth={clampedDepth}
+      data-spacer-before={track.spacer_before || undefined}
       aria-label={displayName}
       style={stripStyle}
     >
