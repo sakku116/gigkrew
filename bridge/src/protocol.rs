@@ -221,10 +221,64 @@ pub struct ReaperSnapshot {
     pub connected: bool,
     pub url: String,
     pub fx_bridge_ready: bool,
+    #[serde(default)]
+    pub fx_bridge_version: u8,
     pub master: ReaperMasterSnapshot,
     pub tracks: Vec<ReaperTrackSnapshot>,
     pub transport: ReaperTransportSnapshot,
     pub markers: Vec<ReaperMarkerSnapshot>,
+}
+
+impl ReaperSnapshot {
+    pub(crate) fn set_fx_bridge_version(&mut self, version: u8) {
+        self.fx_bridge_version = version;
+        self.fx_bridge_ready = version >= 1;
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperRouting {
+    pub master_send: bool,
+    pub sends: Vec<ReaperRoutingSend>,
+    pub hw_outputs: Vec<ReaperHardwareOutput>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperRouteControls {
+    pub index: u32,
+    pub volume_norm: f32,
+    pub db_tenths: Option<i16>,
+    pub pan: f32,
+    pub mute: bool,
+    pub mode: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperRoutingSend {
+    #[serde(flatten)]
+    pub controls: ReaperRouteControls,
+    pub dest_track: u32,
+    pub dest_name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperHardwareOutput {
+    #[serde(flatten)]
+    pub controls: ReaperRouteControls,
+    #[serde(flatten)]
+    pub output: ReaperHardwareOutputChoice,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperHardwareOutputChoice {
+    pub dst_chan: u32,
+    pub stereo: bool,
+    pub label: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReaperFxGainReduction {
+    pub gr_db: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

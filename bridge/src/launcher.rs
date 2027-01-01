@@ -548,6 +548,7 @@ struct Launcher {
     status: Arc<Mutex<ServerStatus>>,
     reaper_port: String,
     helper_available: bool,
+    helper_disk_version: u8,
     helper_message: String,
     tray: Option<TrayHandle>,
     tray_events: mpsc::Receiver<TrayAction>,
@@ -626,6 +627,7 @@ impl Launcher {
             status,
             reaper_port: reaper_port.to_string(),
             helper_available,
+            helper_disk_version: diagnostics.reaper_fx_helper_version,
             helper_message: String::new(),
             tray,
             tray_events,
@@ -875,16 +877,16 @@ impl eframe::App for Launcher {
                             ui.add_space(4.0);
                             if let Some(t) = telemetry.as_ref().filter(|t| t.reaper_connected) {
                                 ui.horizontal(|ui| {
-                                    status_dot(ui, if t.fx_bridge_ready { GREEN } else { AMBER });
-                                    ui.label(
-                                        RichText::new(if t.fx_bridge_ready {
-                                            "FX Helper ready"
-                                        } else {
-                                            "FX Helper not active (restart REAPER after install)"
-                                        })
-                                        .size(11.5)
-                                        .color(if t.fx_bridge_ready { GREEN } else { AMBER }),
-                                    );
+                                    let (label, color) = match t.fx_bridge_version {
+                                        2 => ("FX Helper ready", GREEN),
+                                        1 if self.helper_disk_version == 2 => {
+                                            ("Restart REAPER to activate FX Helper v2", AMBER)
+                                        }
+                                        1 => ("FX Helper v1 is active (update available)", AMBER),
+                                        _ => ("FX Helper not active (restart REAPER after install)", AMBER),
+                                    };
+                                    status_dot(ui, color);
+                                    ui.label(RichText::new(label).size(11.5).color(color));
                                 });
                             } else {
                                 ui.label(
@@ -940,10 +942,14 @@ impl eframe::App for Launcher {
                                     },
                                 );
                             });
-                            if self.helper_available {
+                            let update_helper = self.helper_disk_version == 1
+                                || (self.helper_disk_version == 0
+                                    && telemetry.as_ref().is_some_and(|t| t.helper_outdated));
+                            if self.helper_available || update_helper {
                                 ui.add_space(4.0);
+                                let label = if update_helper { "Update FX Helper" } else { "Install FX Helper" };
                                 let fx_btn = egui::Button::new(
-                                    RichText::new("Install FX Helper")
+                                    RichText::new(label)
                                         .size(12.0)
                                         .strong()
                                         .color(AMBER),
@@ -951,7 +957,7 @@ impl eframe::App for Launcher {
                                 .fill(AMBER_BG)
                                 .stroke(egui::Stroke::new(1.0_f32, AMBER))
                                 .corner_radius(egui::CornerRadius::same(7));
-                                if ui.add(fx_btn).clicked() {
+                                if ui.add(fx_btn).on_hover_text("Restart REAPER after this change.").clicked() {
                                     let result = setup::default_reaper_plugins_dir()
                                         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
                                         .ok_or_else(|| {
@@ -961,8 +967,8 @@ impl eframe::App for Launcher {
                                     match result {
                                         Ok(_) => {
                                             self.helper_available = false;
-                                            self.helper_message =
-                                                "Installed! Restart REAPER once.".into();
+                                            self.helper_disk_version = 2;
+                                            self.helper_message = "FX Helper v2 installed. Restart REAPER to activate it.".into();
                                         }
                                         Err(error) => self.helper_message = error,
                                     }

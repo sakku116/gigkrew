@@ -33,7 +33,8 @@ use crate::{
     engine::MixerEngine,
     protocol::{
         BridgeMode, ButtonId, MASTER_FADER, MixerSnapshot, ModifiedAction, ReaperAction,
-        ReaperSnapshot, RigCommand, STRIP_COUNT, ServerEvent, Wire,
+        ReaperFxGainReduction, ReaperHardwareOutputChoice, ReaperRouting, ReaperSnapshot,
+        RigCommand, STRIP_COUNT, ServerEvent, Wire,
     },
     reaper::{ReaperClient, encode_reaper_command},
     setup::{HostDiagnostics, default_reaper_plugins_dir, probe_diagnostics},
@@ -159,6 +160,8 @@ pub struct LauncherTelemetry {
     pub reaper_connected: bool,
     pub track_count: usize,
     pub fx_bridge_ready: bool,
+    pub fx_bridge_version: u8,
+    pub helper_outdated: bool,
     pub connected_clients: usize,
 }
 
@@ -369,7 +372,7 @@ impl BridgeState {
                     let mut result = client.poll_snapshot().await;
                     if !was_connected {
                         if let Ok(snapshot) = &mut result {
-                            snapshot.fx_bridge_ready = client.ping_fx_bridge().await;
+                            snapshot.set_fx_bridge_version(client.ping_fx_bridge().await);
                         }
                     }
                     let _guard = state.switch_lock.lock().await;
@@ -387,7 +390,7 @@ impl BridgeState {
                             Err(_) => {
                                 let mut snapshot = snapshot.clone();
                                 snapshot.connected = false;
-                                snapshot.fx_bridge_ready = false;
+                                snapshot.set_fx_bridge_version(0);
                                 snapshot
                             }
                         };
@@ -451,6 +454,8 @@ impl BridgeState {
             reaper_connected: snapshot.is_some_and(|s| s.connected),
             track_count: snapshot.map_or(0, |s| s.tracks.len()),
             fx_bridge_ready: snapshot.is_some_and(|s| s.fx_bridge_ready),
+            fx_bridge_version: snapshot.map_or(0, |s| s.fx_bridge_version),
+            helper_outdated: snapshot.is_some_and(|s| s.fx_bridge_version == 1),
             connected_clients: self.connected_clients(),
         }
     }
@@ -903,10 +908,32 @@ pub fn build_router(state: Arc<BridgeState>) -> Router {
             "/api/reaper/tracks/{track}/fx/{fx}/bypass",
             post(reaper_set_fx_bypass),
         )
-        .route("/api/reaper/tracks/{track}/sends", get(reaper_sends))
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/open",
+            post(reaper_open_fx),
+        )
+        .route("/api/reaper/tracks/{track}/fx/{fx}/gr", get(reaper_fx_gr))
+        .route("/api/reaper/hw-outputs", get(reaper_hw_outputs))
+        .route("/api/reaper/tracks/{track}/routing", get(reaper_routing))
+        .route(
+            "/api/reaper/tracks/{track}/master-send",
+            post(reaper_master_send),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/hw-outputs",
+            post(reaper_add_hw_output),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/sends",
+            get(reaper_sends).post(reaper_add_send),
+        )
         .route(
             "/api/reaper/tracks/{track}/sends/{send}",
             post(reaper_set_send),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/sends/{cat}/{idx}",
+            post(reaper_update_route).delete(reaper_remove_route),
         )
         .route(
             "/api/reaper/{*rest}",
@@ -1039,10 +1066,10 @@ fn native_status(state: &BridgeState) -> serde_json::Value {
     let reaper = state.reaper.lock().unwrap();
     match reaper.as_ref() {
         Some((_, snapshot)) => {
-            serde_json::json!({ "connected": snapshot.connected, "url": snapshot.url, "fx_bridge_ready": snapshot.fx_bridge_ready, "track_count": snapshot.tracks.len() })
+            serde_json::json!({ "connected": snapshot.connected, "url": snapshot.url, "fx_bridge_ready": snapshot.fx_bridge_ready, "fx_bridge_version": snapshot.fx_bridge_version, "track_count": snapshot.tracks.len() })
         }
         None => {
-            serde_json::json!({ "connected": false, "url": null, "fx_bridge_ready": false, "track_count": 0 })
+            serde_json::json!({ "connected": false, "url": null, "fx_bridge_ready": false, "fx_bridge_version": 0, "track_count": 0 })
         }
     }
 }
@@ -1050,7 +1077,7 @@ fn native_status(state: &BridgeState) -> serde_json::Value {
 async fn connect_reaper(state: &Arc<BridgeState>, url: &str) -> Result<(), String> {
     let client = ReaperClient::new(url)?;
     let mut snapshot = client.poll_snapshot().await?;
-    snapshot.fx_bridge_ready = client.ping_fx_bridge().await;
+    snapshot.set_fx_bridge_version(client.ping_fx_bridge().await);
     state.activate_reaper(client, snapshot).await;
     Ok(())
 }
@@ -1107,25 +1134,30 @@ fn fx_error(status: StatusCode, message: &str) -> FxError {
 }
 
 fn fx_client(state: &BridgeState) -> Result<ReaperClient, FxError> {
+    fx_track_client(state, None)
+}
+
+fn fx_track_client(state: &BridgeState, track: Option<u32>) -> Result<ReaperClient, FxError> {
     if state.selection.lock().unwrap().mode != BridgeMode::Reaper {
         return Err(fx_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "REAPER is disconnected. Connect REAPER first.",
         ));
     }
-    state
-        .reaper
-        .lock()
-        .unwrap()
+    let reaper = state.reaper.lock().unwrap();
+    let (client, snapshot) = reaper
         .as_ref()
         .filter(|(_, snapshot)| snapshot.connected)
-        .map(|(client, _)| client.clone())
         .ok_or_else(|| {
             fx_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "REAPER is disconnected. Connect REAPER first.",
             )
-        })
+        })?;
+    if track.is_some_and(|i| i != 0 && !snapshot.tracks.iter().any(|t| t.index == i)) {
+        return Err(fx_error(StatusCode::BAD_REQUEST, "Track not found"));
+    }
+    Ok(client.clone())
 }
 
 fn fx_result<T: serde::Serialize>(
@@ -1136,7 +1168,13 @@ fn fx_result<T: serde::Serialize>(
     result.map(Json).map_err(|error| {
         let status = if matches!(
             error.as_str(),
-            "Track not found" | "FX not found" | "Parameter not found" | "Invalid value"
+            "Track not found"
+                | "FX not found"
+                | "Parameter not found"
+                | "Invalid value"
+                | "Send not found"
+                | "Destination track not found"
+                | "Invalid hardware output"
         ) {
             StatusCode::BAD_REQUEST
         } else {
@@ -1195,6 +1233,175 @@ async fn reaper_set_fx_bypass(
         &state,
         client.set_fx_bypass(track, fx, request.enabled).await,
     )
+}
+
+async fn reaper_hw_outputs(
+    State(state): State<Arc<BridgeState>>,
+) -> Result<Json<Vec<ReaperHardwareOutputChoice>>, FxError> {
+    let client = fx_client(&state)?;
+    fx_result(&state, client.list_hw_outputs().await)
+}
+
+async fn reaper_routing(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+) -> Result<Json<ReaperRouting>, FxError> {
+    let client = fx_track_client(&state, Some(track))?;
+    fx_result(&state, client.list_routing(track).await)
+}
+
+async fn reaper_fx_gr(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx)): Path<(u32, u32)>,
+) -> Result<Json<ReaperFxGainReduction>, FxError> {
+    let client = fx_track_client(&state, Some(track))?;
+    fx_result(&state, client.fx_gr(track, fx).await)
+}
+
+async fn reaper_fx_v2_command(
+    state: &BridgeState,
+    track: u32,
+    cmd: String,
+) -> Result<Json<serde_json::Value>, FxError> {
+    let client = fx_track_client(state, Some(track))?;
+    fx_result(state, client.run_fx_v2(&cmd).await)
+}
+
+async fn reaper_open_fx(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx)): Path<(u32, u32)>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    reaper_fx_v2_command(&state, track, format!("open_fx|{track}|{fx}")).await
+}
+
+#[derive(serde::Deserialize)]
+struct SetMasterSend {
+    enabled: bool,
+}
+
+async fn reaper_master_send(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+    Json(request): Json<SetMasterSend>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    if track == 0 {
+        return Err(fx_error(
+            StatusCode::BAD_REQUEST,
+            "Master has no parent send",
+        ));
+    }
+    let enabled = u8::from(request.enabled);
+    reaper_fx_v2_command(&state, track, format!("set_master_send|{track}|{enabled}")).await
+}
+
+#[derive(serde::Deserialize)]
+struct AddSend {
+    dest_track: u32,
+    mode: u8,
+}
+
+fn validate_send_mode(mode: u8) -> Result<(), FxError> {
+    if !matches!(mode, 0 | 1 | 3) {
+        return Err(fx_error(
+            StatusCode::BAD_REQUEST,
+            "Send mode must be 0, 1, or 3",
+        ));
+    }
+    Ok(())
+}
+
+async fn reaper_add_send(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+    Json(AddSend { dest_track, mode }): Json<AddSend>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    if track == 0 || dest_track == 0 || dest_track == track {
+        return Err(fx_error(
+            StatusCode::BAD_REQUEST,
+            "Invalid send destination",
+        ));
+    }
+    validate_send_mode(mode)?;
+    reaper_fx_v2_command(
+        &state,
+        track,
+        format!("add_send|{track}|{dest_track}|{mode}"),
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+struct AddHardwareOutput {
+    dst_chan: u32,
+    stereo: bool,
+    mode: u8,
+}
+
+async fn reaper_add_hw_output(
+    State(state): State<Arc<BridgeState>>,
+    Path(track): Path<u32>,
+    Json(AddHardwareOutput {
+        dst_chan,
+        stereo,
+        mode,
+    }): Json<AddHardwareOutput>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    validate_send_mode(mode)?;
+    let stereo = u8::from(stereo);
+    reaper_fx_v2_command(
+        &state,
+        track,
+        format!("add_hw_output|{track}|{dst_chan}|{stereo}|{mode}"),
+    )
+    .await
+}
+
+fn validate_send_category(track: u32, cat: u8) -> Result<(), FxError> {
+    if cat > 1 || (track == 0 && cat == 0) {
+        return Err(fx_error(StatusCode::BAD_REQUEST, "Invalid send category"));
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "snake_case")]
+enum UpdateRoute {
+    Vol(f64),
+    Pan(f64),
+    Mute(bool),
+    Mode(u8),
+}
+
+async fn reaper_update_route(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, cat, idx)): Path<(u32, u8, u32)>,
+    Json(request): Json<UpdateRoute>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    validate_send_category(track, cat)?;
+    let field_value = match request {
+        UpdateRoute::Vol(value) if (0.0..=1.0).contains(&value) => format!("vol|{value}"),
+        UpdateRoute::Pan(value) if (-1.0..=1.0).contains(&value) => format!("pan|{value}"),
+        UpdateRoute::Mute(value) => format!("mute|{}", u8::from(value)),
+        UpdateRoute::Mode(value) => {
+            validate_send_mode(value)?;
+            format!("mode|{value}")
+        }
+        _ => return Err(fx_error(StatusCode::BAD_REQUEST, "Send value out of range")),
+    };
+    reaper_fx_v2_command(
+        &state,
+        track,
+        format!("set_send|{track}|{cat}|{idx}|{field_value}"),
+    )
+    .await
+}
+
+async fn reaper_remove_route(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, cat, idx)): Path<(u32, u8, u32)>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    validate_send_category(track, cat)?;
+    reaper_fx_v2_command(&state, track, format!("remove_send|{track}|{cat}|{idx}")).await
 }
 
 async fn reaper_sends(

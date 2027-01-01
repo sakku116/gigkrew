@@ -49,13 +49,34 @@ fn installs_native_helper_idempotently() {
     std::fs::create_dir(&resource).unwrap();
     std::fs::write(resource.join("reaper-kb.ini"), "existing entry").unwrap();
     let plugins = resource.join("UserPlugins");
-    assert!(!probe_diagnostics(&ports(0), Some(&plugins)).reaper_fx_helper_installed);
-    assert!(install_reaper_fx_helper(&resource).unwrap().is_file());
+    let diagnostics = probe_diagnostics(&ports(0), Some(&plugins));
+    assert!(!diagnostics.reaper_fx_helper_installed);
+    assert_eq!(diagnostics.reaper_fx_helper_version, 0);
+
+    let script = install_reaper_fx_helper(&resource).unwrap();
+    let v1 = r#"if args[1] == 'ping' and #args == 1 then return '{"ok":true,"v":1}' end"#;
+    std::fs::write(&script, v1).unwrap();
+    let diagnostics = probe_diagnostics(&ports(0), Some(&plugins));
+    assert!(diagnostics.reaper_fx_helper_installed);
+    assert_eq!(diagnostics.reaper_fx_helper_version, 1);
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), v1);
+
+    let kb_path = resource.join("reaper-kb.ini");
+    let registered = std::fs::read(&kb_path).unwrap();
+    std::fs::remove_file(&kb_path).unwrap();
+    std::fs::create_dir(&kb_path).unwrap();
+    assert!(install_reaper_fx_helper(&resource).is_err());
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), v1);
+    std::fs::remove_dir(&kb_path).unwrap();
+    std::fs::write(&kb_path, registered).unwrap();
+
     install_reaper_fx_helper(&resource).unwrap();
-    let kb = std::fs::read_to_string(resource.join("reaper-kb.ini")).unwrap();
+    let kb = std::fs::read_to_string(kb_path).unwrap();
     assert!(kb.starts_with("existing entry\n"));
     assert_eq!(kb.matches(REAPER_FX_ACTION_ID).count(), 1);
-    assert!(probe_diagnostics(&ports(0), Some(&plugins)).reaper_fx_helper_installed);
+    let diagnostics = probe_diagnostics(&ports(0), Some(&plugins));
+    assert!(diagnostics.reaper_fx_helper_installed);
+    assert_eq!(diagnostics.reaper_fx_helper_version, 2);
 }
 
 #[test]

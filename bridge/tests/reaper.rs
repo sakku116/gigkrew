@@ -93,7 +93,7 @@ fn volume_curve_and_commands() {
 }
 
 #[derive(Clone, Default)]
-struct Mock(Arc<Mutex<Vec<String>>>);
+struct Mock(Arc<Mutex<Vec<String>>>, bool);
 async fn mock(State(mock): State<Mock>, request: Request<Body>) -> String {
     let commands = request.uri().path().trim_start_matches("/_/");
     mock.0.lock().unwrap().push(commands.into());
@@ -109,7 +109,25 @@ async fn mock(State(mock): State<Mock>, request: Request<Body>) -> String {
     }
     if commands.contains("SET/EXTSTATE/gigkrew/cmd/") {
         let json = if commands.contains("cmd/ping") {
-            r#"{"ok":true,"v":1}"#
+            if mock.1 {
+                r#"{"ok":true,"v":2}"#
+            } else {
+                r#"{"ok":true,"v":1}"#
+            }
+        } else if commands.contains("cmd/list_hw_outputs") {
+            r#"{"ok":true,"hw_outputs":[{"dst_chan":0,"stereo":true,"label":"L / R"},{"dst_chan":1,"stereo":false,"label":"R"}]}"#
+        } else if commands.contains("cmd/list_routing%7C0") {
+            r#"{"ok":true,"master_send":false,"sends":[],"hw_outputs":[{"index":0,"volume_norm":0.5,"db_tenths":-121,"pan":0,"mute":false,"mode":0,"dst_chan":0,"stereo":true,"label":"L / R"}]}"#
+        } else if commands.contains("cmd/list_routing") {
+            r#"{"ok":true,"master_send":true,"sends":[{"index":0,"volume_norm":0,"db_tenths":null,"pan":-0.5,"mute":false,"mode":3,"dest_track":3,"dest_name":"Vox\tLead"}],"hw_outputs":[]}"#
+        } else if commands.contains("cmd/fx_gr%7C1%7C0") {
+            r#"{"ok":true,"gr_db":-6.5}"#
+        } else if commands.contains("cmd/fx_gr") {
+            r#"{"ok":true,"gr_db":null}"#
+        } else if commands.contains("cmd/remove_send%7C1%7C0%7C42") {
+            r#"{"ok":false,"error":"Send not found"}"#
+        } else if mock.1 {
+            r#"{"ok":true}"#
         } else if commands.contains("cmd/list_fx") {
             r#"{"ok":true,"fx":[{"index":0,"name":"Line\nTab\tSlash\\End","enabled":true,"offline":false,"param_count":1}]}"#
         } else if commands.contains("cmd/list_params") {
@@ -181,10 +199,12 @@ async fn connects_streams_commands_and_sends() {
         serde_json::from_str::<serde_json::Value>(&body).unwrap()["track_count"],
         4
     );
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&body).unwrap()["fx_bridge_ready"],
-        true
-    );
+    let status = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(status["fx_bridge_ready"], true);
+    assert_eq!(status["fx_bridge_version"], 1);
+    let (status, body) = request(&router, "GET", "/api/reaper/hw-outputs", "").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("FX Helper v2 required"));
     for (method, path, payload) in [
         ("GET", "/api/reaper/tracks/0/fx", ""),
         ("GET", "/api/reaper/tracks/1/fx/0/params", ""),
@@ -325,13 +345,175 @@ async fn missing_fx_helper_returns_actionable_error() {
         &format!(r#"{{"url":"{url}"}}"#),
     )
     .await;
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&body).unwrap()["fx_bridge_ready"],
-        false
-    );
+    let status = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(status["fx_bridge_ready"], false);
+    assert_eq!(status["fx_bridge_version"], 0);
     let (status, body) = request(&router, "GET", "/api/reaper/tracks/0/fx", "").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("gigkrew setup --reaper-native") && body.contains("restart REAPER"));
+}
+
+#[tokio::test]
+async fn helper_v2_exposes_routing_and_fx_actions() {
+    use serde_json::{Value, json};
+
+    let mock_state = Mock(Arc::default(), true);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(
+        axum::serve(
+            listener,
+            Router::new()
+                .route("/_/{*path}", get(mock))
+                .with_state(mock_state.clone()),
+        )
+        .into_future(),
+    );
+    let state = BridgeState::new(
+        BridgeMode::Live,
+        Arc::new(FakeMidiTransport::default()),
+        PathBuf::new(),
+    );
+    let router = build_router(state.clone());
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/api/reaper/connect",
+        &json!({"url": url}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let status: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(status["fx_bridge_version"], 2);
+    assert_eq!(status["fx_bridge_ready"], true);
+    let telemetry = state.launcher_telemetry();
+    assert_eq!(telemetry.fx_bridge_version, 2);
+    assert!(!telemetry.helper_outdated);
+
+    for (path, expected) in [
+        (
+            "hw-outputs",
+            json!([{"dst_chan":0,"stereo":true,"label":"L / R"},{"dst_chan":1,"stereo":false,"label":"R"}]),
+        ),
+        (
+            "tracks/0/routing",
+            json!({"master_send":false,"sends":[],"hw_outputs":[{"index":0,"volume_norm":0.5,"db_tenths":-121,"pan":0.0,"mute":false,"mode":0,"dst_chan":0,"stereo":true,"label":"L / R"}]}),
+        ),
+        (
+            "tracks/1/routing",
+            json!({"master_send":true,"sends":[{"index":0,"volume_norm":0.0,"db_tenths":null,"pan":-0.5,"mute":false,"mode":3,"dest_track":3,"dest_name":"Vox\tLead"}],"hw_outputs":[]}),
+        ),
+        ("tracks/1/fx/0/gr", json!({"gr_db":-6.5})),
+        ("tracks/1/fx/1/gr", json!({"gr_db":null})),
+    ] {
+        let (status, body) = request(&router, "GET", &format!("/api/reaper/{path}"), "").await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+    }
+
+    for (method, path, body, command) in [
+        (
+            "POST",
+            "1/master-send",
+            r#"{"enabled":false}"#,
+            "set_master_send%7C1%7C0",
+        ),
+        (
+            "POST",
+            "1/sends",
+            r#"{"dest_track":3,"mode":0}"#,
+            "add_send%7C1%7C3%7C0",
+        ),
+        (
+            "POST",
+            "0/hw-outputs",
+            r#"{"dst_chan":1,"stereo":false,"mode":0}"#,
+            "add_hw_output%7C0%7C1%7C0%7C0",
+        ),
+        (
+            "POST",
+            "1/sends/0/0",
+            r#"{"field":"vol","value":0.5}"#,
+            "set_send%7C1%7C0%7C0%7Cvol%7C0.5",
+        ),
+        (
+            "POST",
+            "1/sends/0/0",
+            r#"{"field":"pan","value":-1}"#,
+            "set_send%7C1%7C0%7C0%7Cpan%7C-1",
+        ),
+        (
+            "POST",
+            "0/sends/1/0",
+            r#"{"field":"mute","value":true}"#,
+            "set_send%7C0%7C1%7C0%7Cmute%7C1",
+        ),
+        (
+            "POST",
+            "0/sends/1/0",
+            r#"{"field":"mode","value":3}"#,
+            "set_send%7C0%7C1%7C0%7Cmode%7C3",
+        ),
+        ("DELETE", "0/sends/1/0", "", "remove_send%7C0%7C1%7C0"),
+        ("POST", "1/fx/0/open", "", "open_fx%7C1%7C0"),
+    ] {
+        let (status, body) =
+            request(&router, method, &format!("/api/reaper/tracks/{path}"), body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"ok":true})
+        );
+        assert!(
+            mock_state
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|value| value.contains(&format!("cmd/{command};")))
+        );
+    }
+
+    let fx_calls = || {
+        mock_state
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|value| value.contains("SET/EXTSTATE"))
+            .count()
+    };
+    let before = fx_calls();
+    for (method, path, body) in [
+        ("GET", "99/routing", ""),
+        ("POST", "0/master-send", r#"{"enabled":true}"#),
+        ("POST", "0/sends", r#"{"dest_track":1,"mode":0}"#),
+        ("POST", "1/sends", r#"{"dest_track":0,"mode":0}"#),
+        ("POST", "1/sends", r#"{"dest_track":1,"mode":0}"#),
+        ("POST", "1/sends", r#"{"dest_track":3,"mode":2}"#),
+        (
+            "POST",
+            "1/hw-outputs",
+            r#"{"dst_chan":0,"stereo":true,"mode":2}"#,
+        ),
+        ("POST", "1/sends/0/0", r#"{"field":"mode","value":2}"#),
+        ("POST", "1/sends/0/0", r#"{"field":"vol","value":1.01}"#),
+        ("POST", "1/sends/0/0", r#"{"field":"pan","value":-1.01}"#),
+        ("POST", "1/sends/2/0", r#"{"field":"mute","value":true}"#),
+        ("DELETE", "0/sends/0/0", ""),
+        ("DELETE", "1/sends/2/0", ""),
+    ] {
+        let (status, body) =
+            request(&router, method, &format!("/api/reaper/tracks/{path}"), body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+    }
+    assert_eq!(fx_calls(), before);
+    let (status, body) = request(&router, "DELETE", "/api/reaper/tracks/1/sends/0/42", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"error":"Send not found"})
+    );
 }
 
 #[tokio::test]
@@ -353,6 +535,10 @@ async fn access_gate_protects_reaper_routes() {
         ("GET", "/api/reaper/tracks/1/fx/0/params"),
         ("POST", "/api/reaper/tracks/1/fx/0/param/0"),
         ("POST", "/api/reaper/tracks/1/fx/0/bypass"),
+        ("GET", "/api/reaper/hw-outputs"),
+        ("POST", "/api/reaper/tracks/1/sends/0/0"),
+        ("DELETE", "/api/reaper/tracks/1/sends/0/0"),
+        ("POST", "/api/reaper/tracks/1/fx/0/open"),
     ] {
         assert_eq!(
             request(&router, method, path, "{}").await.0,
@@ -418,6 +604,8 @@ async fn lazy_connection_recovers_when_reaper_starts() {
             let telemetry = state.launcher_telemetry();
             if telemetry.reaper_connected && telemetry.track_count > 0 && telemetry.fx_bridge_ready
             {
+                assert_eq!(telemetry.fx_bridge_version, 1);
+                assert!(telemetry.helper_outdated);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

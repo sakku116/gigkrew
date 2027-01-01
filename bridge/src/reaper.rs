@@ -3,14 +3,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use crate::protocol::{
-    ReaperAction, ReaperMarkerSnapshot, ReaperMasterSnapshot, ReaperSendSnapshot, ReaperSnapshot,
-    ReaperTrackSnapshot, ReaperTransportCommand,
+    ReaperAction, ReaperFxGainReduction, ReaperHardwareOutputChoice, ReaperMarkerSnapshot,
+    ReaperMasterSnapshot, ReaperRouting, ReaperSendSnapshot, ReaperSnapshot, ReaperTrackSnapshot,
+    ReaperTransportCommand,
 };
 
 pub const DEFAULT_REAPER_PORT: u16 = 8080;
@@ -73,6 +74,8 @@ pub fn save_reaper_port(port: u16) -> Result<(), String> {
 }
 
 const MAX_VOLUME: f64 = 3.9810717055;
+const FX_HELPER_MISSING: &str =
+    "REAPER FX helper unavailable. Run gigkrew setup --reaper-native and restart REAPER.";
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ReaperFxInfo {
@@ -157,9 +160,9 @@ pub fn parse_reaper_response(body: &str, url: &str, fx_bridge_ready: bool) -> Re
     let mut snapshot = ReaperSnapshot {
         connected: true,
         url: url.into(),
-        fx_bridge_ready,
         ..Default::default()
     };
+    snapshot.set_fx_bridge_version(u8::from(fx_bridge_ready));
     let mut depths = HashMap::new();
     let mut spacers = HashMap::new();
     let mut marker_list = false;
@@ -383,7 +386,7 @@ pub struct ReaperClient {
     agent: ureq::Agent,
     folders: Arc<Mutex<Option<(Instant, Vec<(u32, bool)>, String)>>>,
     fx_lock: Arc<tokio::sync::Mutex<()>>,
-    fx_ready: Arc<AtomicBool>,
+    fx_version: Arc<AtomicU8>,
 }
 
 impl ReaperClient {
@@ -405,7 +408,7 @@ impl ReaperClient {
                 .build(),
             folders: Arc::new(Mutex::new(None)),
             fx_lock: Arc::new(tokio::sync::Mutex::new(())),
-            fx_ready: Arc::new(AtomicBool::new(false)),
+            fx_version: Arc::new(AtomicU8::new(0)),
         })
     }
     pub fn url(&self) -> &str {
@@ -433,7 +436,7 @@ impl ReaperClient {
         let cmd = cmd.to_owned();
         tokio::spawn(async move { client.run_fx_command_inner(&cmd).await })
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|_| FX_HELPER_MISSING.to_string())?
     }
     async fn run_fx_command_inner(&self, cmd: &str) -> Result<serde_json::Value, String> {
         let _guard = self.fx_lock.lock().await;
@@ -451,33 +454,57 @@ impl ReaperClient {
             "SET/EXTSTATE/gigkrew/res/;SET/EXTSTATE/gigkrew/cmd/{encoded};_{};GET/EXTSTATE/gigkrew/res",
             crate::setup::REAPER_FX_ACTION_ID
         );
-        self.fx_ready.store(false, Ordering::Relaxed);
-        let response = self.run_raw(&commands).await;
-        let missing =
-            "REAPER FX helper unavailable. Run gigkrew setup --reaper-native and restart REAPER.";
-        let result = response.and_then(|body| {
+        let response = self.run_raw(&commands).await.ok().and_then(|body| {
             let raw = body
                 .lines()
                 .filter_map(|line| line.strip_prefix("EXTSTATE\tgigkrew\tres\t"))
-                .last()
-                .ok_or_else(|| missing.to_string())?;
-            let json: serde_json::Value =
-                serde_json::from_str(&unescape(raw)).map_err(|_| missing.to_string())?;
-            if !json["ok"].is_boolean() {
-                return Err(missing.into());
-            }
-            self.fx_ready.store(true, Ordering::Relaxed);
-            if json["ok"] != true {
-                return Err(json["error"].as_str().unwrap_or("FX command failed").into());
-            }
-            Ok(json)
+                .last()?;
+            serde_json::from_str::<serde_json::Value>(&unescape(raw))
+                .ok()
+                .filter(|json| json["ok"].is_boolean())
         });
-        result
+        let Some(json) = response else {
+            self.fx_version.store(0, Ordering::Relaxed);
+            return Err(FX_HELPER_MISSING.into());
+        };
+        if cmd == "ping" {
+            let version = match (json["ok"].as_bool(), json["v"].as_u64()) {
+                (Some(true), Some(v @ (1 | 2))) => v as u8,
+                _ => 0,
+            };
+            self.fx_version.store(version, Ordering::Relaxed);
+        }
+        if json["ok"] != true {
+            return Err(json["error"].as_str().unwrap_or("FX command failed").into());
+        }
+        Ok(json)
     }
-    pub async fn ping_fx_bridge(&self) -> bool {
-        let ready = self.run_fx_command("ping").await.is_ok_and(|v| v["v"] == 1);
-        self.fx_ready.store(ready, Ordering::Relaxed);
-        ready
+    pub async fn ping_fx_bridge(&self) -> u8 {
+        let _ = self.run_fx_command("ping").await;
+        self.fx_version.load(Ordering::Relaxed)
+    }
+    pub(crate) async fn run_fx_v2(&self, cmd: &str) -> Result<serde_json::Value, String> {
+        let mut version = self.fx_version.load(Ordering::Relaxed);
+        if version == 0 {
+            version = self.ping_fx_bridge().await;
+        }
+        match version {
+            0 => Err(FX_HELPER_MISSING.into()),
+            1 => Err("FX Helper v2 required. Update the FX Helper and restart REAPER.".into()),
+            _ => self.run_fx_command(cmd).await,
+        }
+    }
+    pub async fn list_hw_outputs(&self) -> Result<Vec<ReaperHardwareOutputChoice>, String> {
+        let mut result = self.run_fx_v2("list_hw_outputs").await?;
+        serde_json::from_value(result["hw_outputs"].take()).map_err(|e| e.to_string())
+    }
+    pub async fn list_routing(&self, track: u32) -> Result<ReaperRouting, String> {
+        serde_json::from_value(self.run_fx_v2(&format!("list_routing|{track}")).await?)
+            .map_err(|e| e.to_string())
+    }
+    pub async fn fx_gr(&self, track: u32, fx: u32) -> Result<ReaperFxGainReduction, String> {
+        serde_json::from_value(self.run_fx_v2(&format!("fx_gr|{track}|{fx}")).await?)
+            .map_err(|e| e.to_string())
     }
     pub async fn list_fx(&self, track: u32) -> Result<Vec<ReaperFxInfo>, String> {
         serde_json::from_value(
@@ -568,11 +595,9 @@ impl ReaperClient {
         };
         body.push('\n');
         body.push_str(&folders);
-        Ok(parse_reaper_response(
-            &body,
-            &self.url,
-            self.fx_ready.load(Ordering::Relaxed),
-        ))
+        let mut snapshot = parse_reaper_response(&body, &self.url, false);
+        snapshot.set_fx_bridge_version(self.fx_version.load(Ordering::Relaxed));
+        Ok(snapshot)
     }
     pub async fn set_send(
         &self,

@@ -16,8 +16,13 @@ pub const REAPER_FX_SCRIPT_REL: &str = "GigKrew/gigkrew_fx.lua";
 
 pub fn install_reaper_fx_helper(resource_dir: &Path) -> Result<PathBuf, String> {
     let script = resource_dir.join("Scripts").join(REAPER_FX_SCRIPT_REL);
-    fs::create_dir_all(script.parent().unwrap()).map_err(|e| e.to_string())?;
-    fs::write(&script, include_str!("../assets/gigkrew_fx.lua")).map_err(|e| e.to_string())?;
+    let script_dir = script.parent().unwrap();
+    fs::create_dir_all(script_dir).map_err(|e| e.to_string())?;
+    let mut pending = tempfile::NamedTempFile::new_in(script_dir).map_err(|e| e.to_string())?;
+    pending
+        .write_all(include_bytes!("../assets/gigkrew_fx.lua"))
+        .map_err(|e| e.to_string())?;
+    pending.as_file().sync_all().map_err(|e| e.to_string())?;
     let kb = resource_dir.join("reaper-kb.ini");
     let existing = match fs::read_to_string(&kb) {
         Ok(value) => value,
@@ -39,6 +44,7 @@ pub fn install_reaper_fx_helper(resource_dir: &Path) -> Result<PathBuf, String> 
         )
         .map_err(|e| e.to_string())?;
     }
+    pending.persist(&script).map_err(|e| e.error.to_string())?;
     Ok(script)
 }
 
@@ -49,6 +55,7 @@ pub struct HostDiagnostics {
     pub reaper_detected: bool,
     pub drivenbymoss_installed: bool,
     pub reaper_fx_helper_installed: bool,
+    pub reaper_fx_helper_version: u8,
 }
 
 pub fn default_reaper_plugins_dir() -> Option<PathBuf> {
@@ -83,21 +90,31 @@ pub fn probe_diagnostics(
                         .contains("drivenbymoss")
             })
         });
+    let resource = reaper_plugins_dir.and_then(Path::parent);
+    let helper = resource.map(|dir| dir.join("Scripts").join(REAPER_FX_SCRIPT_REL));
+    let reaper_fx_helper_version = helper
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map_or(0, |script| {
+            if script.contains(r#"return '{"ok":true,"v":2}'"#) {
+                2
+            } else if script.contains(r#"return '{"ok":true,"v":1}'"#) {
+                1
+            } else {
+                0
+            }
+        });
     HostDiagnostics {
         os: std::env::consts::OS.into(),
         loopback_ready: ports.inputs.len() >= 2 && ports.outputs.len() >= 2,
         reaper_detected,
         drivenbymoss_installed,
-        reaper_fx_helper_installed: reaper_plugins_dir.and_then(Path::parent).is_some_and(
-            |resource| {
-                resource
-                    .join("Scripts")
-                    .join(REAPER_FX_SCRIPT_REL)
-                    .is_file()
-                    && fs::read_to_string(resource.join("reaper-kb.ini"))
-                        .is_ok_and(|s| s.contains(REAPER_FX_ACTION_ID))
-            },
-        ),
+        reaper_fx_helper_installed: helper.is_some_and(|path| path.is_file())
+            && resource.is_some_and(|dir| {
+                fs::read_to_string(dir.join("reaper-kb.ini"))
+                    .is_ok_and(|s| s.contains(REAPER_FX_ACTION_ID))
+            }),
+        reaper_fx_helper_version,
     }
 }
 
