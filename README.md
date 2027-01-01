@@ -6,11 +6,15 @@ Walk into the room during soundcheck, adjust your own tracks, folders, sends, an
 
 Latest release: [GigKrew v0.2.0](https://github.com/sakku116/gigkrew/releases/tag/v0.2.0) (Windows `x86_64`, macOS Apple Silicon, Linux `x86_64`).
 
-![GigKrew desktop console mixer running a REAPER Native session with collapsible folders, spacers, live meters, and direct FX and Sends controls](docs/images/desktop-mixer.png)
+## Screenshots
 
-| Mobile portrait mixer | ReaEQ touch UI | Routing and HW Outputs |
-| :---: | :---: | :---: |
-| ![Mobile portrait mixer with horizontal faders, horizontal VU meters, and sticky Master bar](docs/images/mobile-portrait.png) | ![ReaEQ custom touch UI with 30 Hz to 24 kHz interactive curve, numbered draggable bands, and ON/OFF band toggles](docs/images/reaeq-touch.png) | ![Per-track Routing and Hardware Outputs panel with Master/Parent Send, bus sends, stereo/mono hardware outputs, and send modes](docs/images/routing-panel.png) |
+The same 65-track REAPER project during playback, shown on desktop and in mobile portrait.
+
+![GigKrew desktop mixer with color-coded track folders, vertical faders, and active meters during REAPER playback](docs/images/desktop-mixer.png)
+
+<p align="center">
+  <a href="docs/images/mobile-portrait.png"><img src="docs/images/mobile-portrait.png" width="320" alt="GigKrew in mobile portrait with horizontal faders, active meters, and a pinned Master fader"></a>
+</p>
 
 ```mermaid
 flowchart LR
