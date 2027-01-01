@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyStockFx, mapStockParams } from '../src/ui/StockFxPanel';
+import { classifyStockFx, stockFxLayout, mapStockParams, parseReaEqBands, parseFrequency, parseDb, freqToX, xToFreq, dbToY, yToDb, eqResponse } from '../src/ui/StockFxPanel';
 import type { ReaperFxParam } from '../src/protocol';
 
 const param = (index: number, name: string): ReaperFxParam => ({ index, name, value: 0.5, display: '0' });
@@ -10,6 +10,56 @@ describe('stock FX', () => {
     expect(classifyStockFx('REACOMP')).toBe('reacomp');
     expect(classifyStockFx('VST: ReaVerbate (Cockos)')).toBe('reaverbate');
     expect(classifyStockFx('Other FX')).toBeNull();
+  });
+
+  it('parses numbered and named EQ bands with optional controls', () => {
+    const labels = ['Low Shelf', 'Band 2', 'Band12', 'High Shelf', 'High Pass', 'Low Pass', 'Notch', 'Band Pass', 'All Pass'];
+    const params = labels.flatMap((label, index) => [param(index * 3, `Freq-${label}`), param(index * 3 + 1, `Gain-${label}`), param(index * 3 + 2, `BW-${label}`)]);
+    params.push(param(30, 'Enabled-Band 2'), param(31, 'Bypass-Band 2'), param(32, 'Type-Band 2'));
+    const bands = parseReaEqBands(params);
+    expect(bands.map(band => band.label)).toEqual(['Low Shelf', 'Band 2', 'Band 12', 'High Shelf', 'High Pass', 'Low Pass', 'Notch', 'Band Pass', 'All Pass']);
+    expect(bands[1].enabled?.index).toBe(30);
+    expect(bands[1].bypass?.index).toBe(31);
+    expect(bands[1].type?.index).toBe(32);
+    expect(bands[1].bw?.index).toBe(5);
+    expect(stockFxLayout('ReaEQ', params)).toBe('reaeq');
+    expect(stockFxLayout('ReaEQ', [param(0, 'Output')])).toBeNull();
+    expect(stockFxLayout('Other plugin', params)).toBeNull();
+  });
+
+  it('parses formatted frequency and gain values', () => {
+    expect(parseFrequency('250.0 Hz')).toBe(250);
+    expect(parseFrequency('2.4 kHz')).toBe(2400);
+    expect(parseFrequency('invalid')).toBeNull();
+    expect(parseDb('+3.5 dB')).toBe(3.5);
+    expect(parseDb('-inf dB')).toBe(-Infinity);
+    expect(parseDb('unknown')).toBeNull();
+  });
+
+  it('round trips and clamps logarithmic coordinates', () => {
+    for (const hz of [20, 100, 1000, 10000, 20000]) expect(xToFreq(freqToX(hz))).toBeCloseTo(hz, 6);
+    for (const db of [-18, -12, 0, 12, 18]) expect(yToDb(dbToY(db))).toBeCloseTo(db, 6);
+    expect(freqToX(1)).toBe(0);
+    expect(freqToX(30000)).toBe(1);
+    expect(xToFreq(-1)).toBe(20);
+    expect(dbToY(100)).toBe(0);
+    expect(yToDb(2)).toBe(-18);
+  });
+
+  it('sums EQ responses and ignores disabled bands', () => {
+    const f = { ...param(0, 'Freq-Band 1'), display: '1 kHz' };
+    const g = { ...param(1, 'Gain-Band 1'), display: '0 dB' };
+    const bw = { ...param(2, 'BW-Band 1'), display: '1.50 oct' };
+    const flat = parseReaEqBands([f, g, bw]);
+    expect(eqResponse(flat, 1000)).toBeCloseTo(0);
+    const boosted = parseReaEqBands([f, { ...g, display: '+6 dB' }, bw]);
+    expect(eqResponse(boosted, 1000)).toBeCloseTo(6);
+    expect(eqResponse([...boosted, ...boosted], 1000)).toBeCloseTo(12);
+    expect(eqResponse(boosted, 1000)).toBeGreaterThan(eqResponse(boosted, 100));
+    const disabled = parseReaEqBands([f, { ...g, display: '+6 dB' }, { ...param(3, 'Enabled-Band 1'), value: 0 }]);
+    expect(eqResponse(disabled, 1000)).toBe(0);
+    const highPass = parseReaEqBands([{ ...f, name: 'Freq-High Pass' }]);
+    expect(eqResponse(highPass, 500)).toBeCloseTo(-12);
   });
 
   it('maps compressor aliases without matching unrelated parameters', () => {
