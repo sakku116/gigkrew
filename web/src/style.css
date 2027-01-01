@@ -1740,6 +1740,50 @@ h1 {
   display: grid;
   gap: 4px;
 }
+.inspector-routing { gap: 16px; }
+.routing-heading,
+.routing-master-send,
+.routing-output-type,
+.routing-picker-choice,
+.routing-mode,
+.routing-mode label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.routing-heading,
+.routing-master-send { justify-content: space-between; }
+.routing-heading h3 { margin: 0; font-size: 14px; }
+.routing-master-send,
+.routing-picker {
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--chassis);
+}
+.routing-master-send input {
+  width: 28px;
+  height: 28px;
+  accent-color: var(--signal);
+}
+.routing-picker { display: grid; gap: 8px; }
+.routing-mode, .routing-mode label { flex-wrap: wrap; }
+.routing-mode label, .routing-picker-choice select { flex: 1; min-width: 0; }
+.inspector-routing select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--oled);
+  border: 1px solid var(--edge-bright);
+  border-radius: 4px;
+}
+.inspector-routing button { min-height: 44px; padding-inline: 10px; }
+.inspector-routing .inspector-slider { height: 44px; margin: 0; }
+.inspector-routing .reaper-pan-track { height: 44px; }
+.inspector-routing .inspector-send-target { white-space: normal; overflow-wrap: anywhere; }
+.inspector-routing .inspector-empty { margin: 0; }
 
 @media (orientation: portrait) and (max-width: 720px) {
   .top-bar { flex-wrap: wrap; gap: 6px 10px; }

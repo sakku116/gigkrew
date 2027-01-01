@@ -92,6 +92,7 @@ export interface ReaperSnapshot {
   connected: boolean;
   url: string;
   fx_bridge_ready: boolean;
+  fx_bridge_version?: number;
   master: ReaperMasterSnapshot;
   tracks: ReaperTrackSnapshot[];
   transport: ReaperTransportSnapshot;
@@ -380,6 +381,7 @@ function isReaperSnapshot(value: unknown): value is ReaperSnapshot {
   return typeof value.connected === 'boolean'
     && typeof value.url === 'string'
     && typeof value.fx_bridge_ready === 'boolean'
+    && (value.fx_bridge_version === undefined || nonNegInt(value.fx_bridge_version))
     && isReaperMaster(value.master)
     && Array.isArray(value.tracks) && value.tracks.every(isReaperTrack)
     && isReaperTransport(value.transport)
