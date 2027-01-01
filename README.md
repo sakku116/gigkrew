@@ -8,19 +8,7 @@ Latest release: [GigKrew v0.2.0](https://github.com/sakku116/gigkrew/releases/ta
 
 ## Screenshots
 
-The same 65-track REAPER project during playback, shown on desktop and in mobile portrait.
-
 ![GigKrew desktop mixer with color-coded track folders, vertical faders, and active meters during REAPER playback](docs/images/desktop-mixer.png)
-
-<p align="center">
-  <a href="docs/images/mobile-portrait.png"><img src="docs/images/mobile-portrait.png" width="320" alt="GigKrew in mobile portrait with horizontal faders, active meters, and a pinned Master fader"></a>
-</p>
-
-```mermaid
-flowchart LR
-    Phone[Phone or tablet<br/>Mobile web mixer] <-->|Local Wi-Fi| Launcher[GigKrew Desktop Launcher<br/>QR code, PIN, system tray]
-    Launcher <-->|Localhost HTTP| REAPER[REAPER on laptop<br/>Web Interface + FX helper]
-```
 
 ## Why bands use GigKrew
 
