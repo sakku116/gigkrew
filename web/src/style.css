@@ -2394,7 +2394,7 @@ h1 {
   padding: 4px 10px;
   flex-shrink: 0;
   font: 600 11.5px var(--mono);
-  background: color-mix(in srgb, var(--panel) 85%, #1d2830);
+  background: var(--key);
 }
 .stock-eq-bands button[data-enabled="false"] {
   background: var(--bay);
@@ -2456,12 +2456,18 @@ h1 {
   font: 700 18px/1 var(--sans);
 }
 
-.param-tree { gap: 6px; }
+.param-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 58dvh;
+  overflow-y: auto;
+}
 .param-group {
+  flex-shrink: 0;
   border: 1px solid var(--edge);
   border-radius: 4px;
   background: var(--bay);
-  overflow: hidden;
 }
 .param-group-head {
   display: grid;
@@ -2469,24 +2475,31 @@ h1 {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 40px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--panel) 80%, #1d2830);
-  color: var(--ink);
+  border-radius: 4px;
+  background: var(--key);
+  color: var(--text);
   text-align: left;
-  font: 600 12px var(--sans);
+  font: 600 12.5px var(--sans);
+  cursor: pointer;
+}
+.param-group-head:hover { background: var(--key-hover); }
+.param-group-head[aria-expanded="true"] {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  color: var(--signal);
 }
 .param-group-chevron { color: var(--quiet); font-size: 11px; }
 .param-group-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .param-group-count {
-  min-width: 22px;
-  padding: 1px 6px;
+  min-width: 24px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: var(--bay);
   color: var(--quiet);
-  font: 600 10px var(--mono);
+  font: 600 10.5px var(--mono);
   text-align: center;
 }
 .param-group-body {
@@ -2496,5 +2509,5 @@ h1 {
   border-top: 1px solid var(--edge);
 }
 .param-group-body .param-group {
-  background: color-mix(in srgb, var(--bay) 90%, #0d1216);
+  background: var(--oled);
 }
