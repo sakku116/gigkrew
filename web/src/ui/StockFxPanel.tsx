@@ -1,0 +1,241 @@
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ReaperFxParam } from '../protocol';
+import type { RequestFn } from './TrackInspector';
+
+export function classifyStockFx(name: string): 'reaeq' | 'reacomp' | 'reaverbate' | null {
+  const lower = name.toLowerCase();
+  return (['reaeq', 'reacomp', 'reaverbate'] as const).find(fx => lower.includes(fx)) ?? null;
+}
+
+export type EqBand = {
+  label: string; freq: ReaperFxParam; gain?: ReaperFxParam; bw?: ReaperFxParam;
+  enabled?: ReaperFxParam; bypass?: ReaperFxParam; type?: ReaperFxParam;
+};
+
+type EqField = 'freq' | 'gain' | 'bw' | 'enabled' | 'bypass' | 'type';
+
+export function parseReaEqBands(params: readonly ReaperFxParam[]): EqBand[] {
+  const groups = new Map<string, Partial<EqBand>>();
+  for (const param of params) {
+    const match = /^(freq(?:uency)?|gain|bw|bandwidth|enabled?|bypass|type)\s*[-:]\s*(band\s*\d+|low\s+shelf|high\s+shelf|high\s+pass|low\s+pass|band\s+pass|all\s+pass|notch)$/i.exec(param.name.trim());
+    if (!match) continue;
+    const label = match[2].replace(/^band\s*(\d+)$/i, 'Band $1').replace(/\s+/g, ' ');
+    const key = label.toLowerCase();
+    const field = match[1].toLowerCase();
+    const property: EqField = field.startsWith('freq') ? 'freq' : field === 'bandwidth' ? 'bw' : field === 'enable' ? 'enabled' : field as EqField;
+    const group = groups.get(key) ?? { label };
+    group[property] = param;
+    groups.set(key, group);
+  }
+  return [...groups.values()].filter((band): band is EqBand => !!band.freq && (!!band.gain || /pass|notch/i.test(band.label ?? '')));
+}
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+export function parseFrequency(display: string): number | null {
+  const match = /^\s*([\d.]+)\s*(k?hz)\b/i.exec(display);
+  if (!match) return null;
+  const value = Number(match[1]) * (match[2].toLowerCase() === 'khz' ? 1000 : 1);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+export function parseDb(display: string): number | null {
+  if (/^\s*-inf(?:inity)?\s*dB\b/i.test(display)) return -Infinity;
+  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*dB\b/i.exec(display);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+export const freqToX = (hz: number) => clamp(Math.log(clamp(hz, 20, 20000) / 20) / Math.log(1000), 0, 1);
+export const xToFreq = (x: number) => 20 * Math.pow(1000, clamp(x, 0, 1));
+export const dbToY = (db: number) => (18 - clamp(db, -18, 18)) / 36;
+export const yToDb = (y: number) => 18 - 36 * clamp(y, 0, 1);
+
+function bandFrequency(band: EqBand): number {
+  return parseFrequency(band.freq.display) ?? 20 * Math.pow(1200, clamp(band.freq.value, 0, 1));
+}
+function bandGain(band: EqBand): number {
+  if (!band.gain) return 0;
+  return parseDb(band.gain.display) ?? (band.gain.value < 0.25 ? -18 + 72 * band.gain.value : 24 * (band.gain.value - 0.25));
+}
+function bandEnabled(band: EqBand): boolean {
+  return (!band.enabled || band.enabled.value >= 0.5) && (!band.bypass || band.bypass.value < 0.5);
+}
+
+// shortcut: response is illustrative, use actual filter coefficients when available from REAPER.
+export function eqResponse(bands: readonly EqBand[], hz: number): number {
+  return bands.reduce((total, band) => {
+    if (!bandEnabled(band)) return total;
+    const octaves = Math.log2(Math.max(1, hz) / bandFrequency(band));
+    const gain = clamp(bandGain(band), -18, 18);
+    const width = clamp(parseFloat(band.bw?.display ?? '') || 1, 0.1, 8);
+    const type = (band.type?.display || band.label).toLowerCase();
+    if (type.includes('all pass')) return total;
+    if (type.includes('high pass')) return total + Math.min(0, 12 * octaves);
+    if (type.includes('low pass')) return total - Math.max(0, 12 * octaves);
+    if (type.includes('low shelf')) return total + gain / (1 + Math.pow(2, octaves * 2 / width));
+    if (type.includes('high shelf')) return total + gain / (1 + Math.pow(2, -octaves * 2 / width));
+    if (type.includes('band pass')) return total - 12 * Math.max(0, Math.abs(octaves) - width / 2);
+    if (type.includes('notch')) return total - 18 * Math.exp(-0.5 * Math.pow(octaves / (width / 2), 2));
+    return total + gain * Math.exp(-0.5 * Math.pow(octaves / (width / 2), 2));
+  }, 0);
+}
+
+const names = {
+  reacomp: {
+    Threshold: ['threshold', 'thresh'], Ratio: ['ratio'], Attack: ['attack'], Release: ['release'],
+    Knee: ['knee', 'knee size'], Wet: ['wet', 'wet mix'], Dry: ['dry', 'dry mix'],
+    'Auto Make-up': ['auto makeup', 'auto make-up'],
+  },
+  reaverbate: {
+    'Room Size': ['room size', 'roomsize'], Damp: ['damp', 'damping'],
+    'Stereo Width': ['stereo width', 'stereo'], 'Initial Delay': ['initial delay', 'predelay', 'pre-delay'],
+    Lowpass: ['lowpass', 'low pass'], Highpass: ['highpass', 'high pass'],
+    Wet: ['wet', 'wet mix'], Dry: ['dry', 'dry mix'],
+  },
+};
+
+export function mapStockParams(kind: keyof typeof names, params: readonly ReaperFxParam[]): [string, ReaperFxParam][] {
+  return Object.entries(names[kind]).flatMap(([label, aliases]) => {
+    const param = params.find(p => aliases.includes(p.name.trim().toLowerCase()));
+    return param ? [[label, param] as [string, ReaperFxParam]] : [];
+  });
+}
+
+export function stockFxLayout(name: string, params: readonly ReaperFxParam[]): ReturnType<typeof classifyStockFx> {
+  const kind = classifyStockFx(name);
+  return kind === 'reaeq' ? (parseReaEqBands(params).length ? kind : null)
+    : kind && mapStockParams(kind, params).length > 0 ? kind : null;
+}
+
+export function StockFxContainer({ name, params, locked, onParamChange, request, track, fx, children }: {
+  name: string; params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void;
+  request: RequestFn; track: number; fx: number; children: ComponentChildren;
+}) {
+  const [raw, setRaw] = useState(false);
+  const [openStatus, setOpenStatus] = useState('');
+  const custom = stockFxLayout(name, params);
+  async function openOnPc() {
+    setOpenStatus('');
+    try {
+      const response = await request(`/api/reaper/tracks/${track}/fx/${fx}/open`, { method: 'POST' });
+      if (!response.ok) throw new Error();
+      setOpenStatus('Opened on PC');
+    } catch {
+      setOpenStatus('Could not open on PC. Check the REAPER FX helper is up to date.');
+    }
+  }
+  return <>
+    <div class="stock-fx-actions">
+      <button type="button" onClick={() => void openOnPc()}>Open on PC</button>
+      {custom && <button type="button" aria-pressed={raw} onClick={() => setRaw(!raw)}>{raw ? 'Custom UI' : 'Raw Params'}</button>}
+    </div>
+    {openStatus && <p class="stock-fx-status" role="status">{openStatus}</p>}
+    {custom && !raw ? custom === 'reaeq'
+      ? <ReaEqPanel params={params} locked={locked} onParamChange={onParamChange} fx={fx} />
+      : <StockFxPanel kind={custom} params={params} locked={locked} onParamChange={onParamChange} request={request} track={track} fx={fx} /> : children}
+  </>;
+}
+
+function ReaEqPanel({ params, locked, onParamChange, fx }: {
+  params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void; fx: number;
+}) {
+  const bands = parseReaEqBands(params);
+  const [selected, setSelected] = useState(0);
+  const [preview, setPreview] = useState<{ index: number; hz: number; db: number } | null>(null);
+  const drag = useRef<{ pointer: number; index: number; x: number; y: number; width: number; height: number; freq: number; gain: number; hz: number; db: number } | null>(null);
+  const active = Math.min(selected, bands.length - 1);
+  const displayed = bands.map((band, index) => preview?.index === index ? {
+    ...band, freq: { ...band.freq, display: `${preview.hz} Hz` },
+    gain: band.gain && { ...band.gain, display: `${preview.db} dB` },
+  } : band);
+  const path = Array.from({ length: 121 }, (_, i) => {
+    const x = i / 120;
+    return `${i ? 'L' : 'M'}${(x * 400).toFixed(1)},${(dbToY(eqResponse(displayed, xToFreq(x))) * 180).toFixed(1)}`;
+  }).join(' ');
+  const band = bands[active];
+  const controls = [['Freq', band.freq], ['Gain', band.gain], ['BW', band.bw], ['Type', band.type]] as const;
+  return <div class="stock-eq">
+    <svg class="stock-eq-graph" viewBox="-12 -12 424 204" role="img" aria-label="Approximate equalizer response, use sliders for precise control">
+      {[100, 1000, 10000].map(hz => <g key={hz}><line x1={freqToX(hz) * 400} x2={freqToX(hz) * 400} y1={0} y2={180} /><text x={freqToX(hz) * 400 + 3} y={12}>{hz >= 1000 ? `${hz / 1000}k` : hz}</text></g>)}
+      {[-12, 0, 12].map(db => <g key={db}><line x1={0} x2={400} y1={dbToY(db) * 180} y2={dbToY(db) * 180} /><text x={3} y={dbToY(db) * 180 - 3}>{db} dB</text></g>)}
+      <path class="stock-eq-curve" d={path} />
+      {displayed.map((item, index) => <circle key={item.label} class="stock-eq-node" data-selected={index === active} data-enabled={bandEnabled(item)}
+        cx={freqToX(bandFrequency(item)) * 400} cy={dbToY(bandGain(item)) * 180} r={9}
+        onPointerDown={event => {
+          if (locked) return;
+          const rect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+          if (!rect || !rect.width || !rect.height) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setSelected(index);
+          drag.current = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, width: rect.width * 400 / 424, height: rect.height * 180 / 204,
+            freq: item.freq.value, gain: item.gain?.value ?? 0, hz: bandFrequency(item), db: clamp(bandGain(item), -18, 18) };
+        }}
+        onPointerMove={event => {
+          const start = drag.current;
+          if (!start || start.pointer !== event.pointerId || locked) return;
+          const dx = (event.clientX - start.x) / start.width;
+          const dy = (event.clientY - start.y) / start.height;
+          const current = bands[start.index];
+          if (!current) return;
+          onParamChange(current.freq.index, clamp(start.freq + dx * Math.log(1000) / Math.log(1200), 0, 1));
+          if (current.gain) onParamChange(current.gain.index, clamp(start.gain - dy, 0, 1));
+          setPreview({ index: start.index, hz: xToFreq(freqToX(start.hz) + dx), db: clamp(start.db - dy * 36, -18, 18) });
+        }}
+        onPointerUp={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}
+        onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }} />)}
+    </svg>
+    <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => <button type="button" key={item.label} aria-pressed={index === active} onClick={() => setSelected(index)}>
+      {index + 1}. {item.label} {item.freq.display} {bandEnabled(item) ? 'On' : 'Off'}
+    </button>)}</div>
+    <div class="inspector-param-list">{controls.map(([label, param]) => param && <div class="inspector-param-row" key={param.index}>
+      <div class="inspector-param-head"><label htmlFor={`eq-param-${fx}-${param.index}`}>{label}</label><span class="inspector-param-val">{param.display}</span></div>
+      <input id={`eq-param-${fx}-${param.index}`} type="range" class="inspector-slider" min={0} max={1} step={0.001} value={param.value} disabled={locked} aria-valuetext={param.display}
+        onInput={event => onParamChange(param.index, event.currentTarget.valueAsNumber)} />
+    </div>)}
+    {(band.enabled || band.bypass) && <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={bandEnabled(band)} onClick={() => {
+      if (band.enabled) onParamChange(band.enabled.index, bandEnabled(band) ? 0 : 1);
+      if (band.bypass) onParamChange(band.bypass.index, bandEnabled(band) ? 1 : 0);
+    }}>{bandEnabled(band) ? 'Band enabled' : 'Band bypassed'}</button>}
+    </div>
+  </div>;
+}
+
+export function StockFxPanel({ kind, params, locked, onParamChange, request, track, fx }: {
+  kind: 'reacomp' | 'reaverbate'; params: ReaperFxParam[]; locked: boolean;
+  onParamChange(index: number, value: number): void; request: RequestFn; track: number; fx: number;
+}) {
+  const [gr, setGr] = useState<number | null>(null);
+  useEffect(() => {
+    if (kind !== 'reacomp') return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const response = await request(`/api/reaper/tracks/${track}/fx/${fx}/gr`);
+        const data = response.ok ? await response.json() as { gr_db?: unknown } : null;
+        if (active) setGr(typeof data?.gr_db === 'number' && Number.isFinite(data.gr_db) ? data.gr_db : null);
+      } catch {
+        if (active) setGr(null);
+      }
+      if (active) timer = setTimeout(poll, 200);
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [kind, request, track, fx]);
+  return <div class="inspector-param-list">
+    {kind === 'reacomp' && gr !== null && <div class="stock-fx-gr" role="meter" aria-label="Gain reduction" aria-valuemin={0} aria-valuemax={60} aria-valuenow={Math.min(60, Math.abs(gr))}>
+      <div class="inspector-param-head"><span>GR</span><span>{gr.toFixed(1)} dB</span></div>
+      <div class="stock-fx-gr-track"><div style={{ width: `${Math.min(100, Math.abs(gr) / 60 * 100)}%` }} /></div>
+    </div>}
+    {mapStockParams(kind, params).map(([label, param]) => <div class="inspector-param-row" key={param.index}>
+      <div class="inspector-param-head"><label htmlFor={`stock-param-${fx}-${param.index}`}>{label}</label><span class="inspector-param-val">{param.display}</span></div>
+      <input id={`stock-param-${fx}-${param.index}`} type="range" class="inspector-slider" min={0} max={1} step={0.001}
+        value={param.value} disabled={locked} aria-valuetext={param.display}
+        onInput={event => onParamChange(param.index, event.currentTarget.valueAsNumber)} />
+    </div>)}
+  </div>;
+}

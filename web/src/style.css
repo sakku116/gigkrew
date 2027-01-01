@@ -2327,3 +2327,20 @@ h1 {
     background: #cdf68040;
   }
 }
+
+.stock-fx-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+.stock-fx-actions button { min-height: 40px; padding: 0 12px; }
+.stock-fx-status { color: var(--quiet); margin: 0 0 10px; }
+.stock-fx-gr-track { height: 8px; background: var(--bay); border: 1px solid var(--edge); }
+.stock-fx-gr-track > div { height: 100%; background: var(--signal); }
+
+.stock-eq-graph { display: block; width: 100%; background: var(--bay); border: 1px solid var(--edge); touch-action: none; }
+.stock-eq-graph line { stroke: var(--edge-bright); stroke-width: 1; }
+.stock-eq-graph text { fill: var(--quiet); font: 10px var(--mono); }
+.stock-eq-curve { fill: none; stroke: var(--signal); stroke-width: 2; pointer-events: none; }
+.stock-eq-node { fill: var(--bay); stroke: var(--signal); stroke-width: 2; touch-action: none; cursor: grab; }
+.stock-eq-node[data-selected="true"] { fill: var(--signal); }
+.stock-eq-node[data-enabled="false"] { opacity: .45; }
+.stock-eq-bands { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0; }
+.stock-eq-bands button, .stock-eq-enable { min-height: 44px; padding: 6px 10px; flex-shrink: 0; }
+.stock-eq-bands button[aria-pressed="true"] { border-color: var(--signal); color: var(--signal); }

@@ -12,6 +12,7 @@ import type {
 import { HoldButton } from './HoldButton';
 import { ReaperPan } from './ReaperDeck';
 import { RoutingPanel } from './RoutingPanel';
+import { StockFxContainer } from './StockFxPanel';
 
 export type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -428,6 +429,7 @@ export function TrackInspector({
 
                       {open && (
                         <div class="inspector-params">
+                          <StockFxContainer name={fx.name} params={params} locked={locked} request={request} track={track} fx={fx.index} onParamChange={(index, value) => updateParam(fx.index, index, value)}>
                           <div class="inspector-filter-row">
                             <input
                               type="search"
@@ -480,6 +482,7 @@ export function TrackInspector({
                               ))}
                             </div>
                           )}
+                          </StockFxContainer>
                         </div>
                       )}
                     </div>
