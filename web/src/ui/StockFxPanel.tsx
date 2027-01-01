@@ -330,21 +330,24 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
       </button>;
     })}</div>
     <div class="stock-eq-band-bar">
-      <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={isBandOn(band, active)} onClick={() => {
-        const next = !isBandOn(band, active);
-        setBandStates(prev => {
-          const copy = prev ? [...prev] : bands.map((item, i) => isBandOn(item, i));
-          copy[active] = next;
-          return copy;
-        });
-        if (band.enabled && band.enabled.index >= 0) onParamChange(band.enabled.index, next ? 1 : 0);
-        if (band.bypass) onParamChange(band.bypass.index, next ? 0 : 1);
-        void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: next }),
-        }).catch(() => {});
-      }}>{isBandOn(band, active) ? `Band ${active + 1} On` : `Band ${active + 1} Off`}</button>
+      <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={isBandOn(band, active)}
+        aria-label={`Toggle Band ${active + 1}`}
+        title={isBandOn(band, active) ? `Disable Band ${active + 1}` : `Enable Band ${active + 1}`}
+        onClick={() => {
+          const next = !isBandOn(band, active);
+          setBandStates(prev => {
+            const copy = prev ? [...prev] : bands.map((item, i) => isBandOn(item, i));
+            copy[active] = next;
+            return copy;
+          });
+          if (band.enabled && band.enabled.index >= 0) onParamChange(band.enabled.index, next ? 1 : 0);
+          if (band.bypass) onParamChange(band.bypass.index, next ? 0 : 1);
+          void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: next }),
+          }).catch(() => {});
+        }}>{isBandOn(band, active) ? 'ON' : 'OFF'}</button>
       <select class="routing-select stock-eq-type-select" aria-label={`Band ${active + 1} filter type`} disabled={locked}
         value={bandTypeCode(active) ?? ''}
         onChange={event => {
