@@ -49,8 +49,12 @@ export function parseDb(display: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-export const freqToX = (hz: number) => clamp(Math.log(clamp(hz, 20, 20000) / 20) / Math.log(1000), 0, 1);
-export const xToFreq = (x: number) => 20 * Math.pow(1000, clamp(x, 0, 1));
+export const EQ_MIN_HZ = 30;
+export const EQ_MAX_HZ = 24000;
+const EQ_LOG_SPAN = Math.log(EQ_MAX_HZ / EQ_MIN_HZ);
+
+export const freqToX = (hz: number) => clamp(Math.log(clamp(hz, EQ_MIN_HZ, EQ_MAX_HZ) / EQ_MIN_HZ) / EQ_LOG_SPAN, 0, 1);
+export const xToFreq = (x: number) => EQ_MIN_HZ * Math.pow(EQ_MAX_HZ / EQ_MIN_HZ, clamp(x, 0, 1));
 export const dbToY = (db: number) => (18 - clamp(db, -18, 18)) / 36;
 export const yToDb = (y: number) => 18 - 36 * clamp(y, 0, 1);
 
@@ -177,6 +181,27 @@ export function formatShortFreq(freqDisplay: string, hzFallback: number): string
   return hz >= 1000 ? `${(hz / 1000).toFixed(1)}k` : `${Math.round(hz)}`;
 }
 
+const EQ_GRID_HZ = [
+  40, 50, 60, 70, 80, 90,
+  100, 200, 300, 400, 500, 600, 700, 800, 900,
+  1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
+  10000, 20000,
+] as const;
+
+const EQ_LABEL_HZ: Record<number, string> = {
+  50: '50',
+  100: '100',
+  200: '200',
+  300: '300',
+  500: '500',
+  1000: '1.0k',
+  2000: '2.0k',
+  3000: '3.0k',
+  5000: '5.0k',
+  10000: '10.0k',
+  20000: '20.0k',
+};
+
 function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
   params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void; request: RequestFn; track: number; fx: number;
 }) {
@@ -240,12 +265,13 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
   const controls = [['Freq', band.freq], ['Gain', band.gain], ['BW', band.bw]] as const;
   return <div class="stock-eq">
     <svg class="stock-eq-graph" viewBox="-28 -14 446 254" role="img" aria-label="Approximate equalizer response, use sliders for precise control">
-      {[50, 100, 200, 500, 1000, 2000, 5000, 10000].map(hz => {
+      {EQ_GRID_HZ.map(hz => {
         const major = hz === 100 || hz === 1000 || hz === 10000;
         const x = freqToX(hz) * graphW;
+        const label = EQ_LABEL_HZ[hz];
         return <g key={hz}>
           <line class={major ? 'stock-eq-grid-major' : 'stock-eq-grid-minor'} x1={x} x2={x} y1={0} y2={graphH} />
-          <text x={x} y={graphH + 14} text-anchor="middle">{hz >= 1000 ? `${hz / 1000}k` : hz}</text>
+          {label && <text x={x} y={graphH + 14} text-anchor="middle">{label}</text>}
         </g>;
       })}
       {[-12, -6, 0, 6, 12].map(db => {
@@ -280,7 +306,7 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
             const dy = (event.clientY - start.y) / start.height;
             const current = bands[start.index];
             if (!current) return;
-            onParamChange(current.freq.index, clamp(start.freq + dx * Math.log(1000) / Math.log(1200), 0, 1));
+            onParamChange(current.freq.index, clamp(start.freq + dx * Math.log(EQ_MAX_HZ / EQ_MIN_HZ) / Math.log(1200), 0, 1));
             if (current.gain) onParamChange(current.gain.index, clamp(start.gain - dy, 0, 1));
             setPreview({ index: start.index, hz: xToFreq(freqToX(start.hz) + dx), db: clamp(start.db - dy * 36, -18, 18) });
           }}

@@ -40,12 +40,12 @@ describe('stock FX', () => {
     expect(parseDb('unknown')).toBeNull();
   });
 
-  it('round trips and clamps logarithmic coordinates', () => {
-    for (const hz of [20, 100, 1000, 10000, 20000]) expect(xToFreq(freqToX(hz))).toBeCloseTo(hz, 6);
+  it('round trips and clamps logarithmic coordinates matching ReaEQ 30 Hz to 24 kHz', () => {
+    for (const hz of [30, 100, 1000, 10000, 20000, 24000]) expect(xToFreq(freqToX(hz))).toBeCloseTo(hz, 6);
     for (const db of [-18, -12, 0, 12, 18]) expect(yToDb(dbToY(db))).toBeCloseTo(db, 6);
     expect(freqToX(1)).toBe(0);
     expect(freqToX(30000)).toBe(1);
-    expect(xToFreq(-1)).toBe(20);
+    expect(xToFreq(-1)).toBe(30);
     expect(dbToY(100)).toBe(0);
     expect(yToDb(2)).toBe(-18);
   });

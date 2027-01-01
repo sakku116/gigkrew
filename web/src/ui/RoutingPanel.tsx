@@ -209,7 +209,7 @@ function RoutingControls({ active, track, tracks, locked, request }: Omit<Props,
   function renderSection(category: Category, rows: { route: RouteControls; label: string }[]) {
     const isHardware = category === 1;
     const title = isHardware ? 'Hardware Outputs' : 'Track / Bus Sends';
-    const addLabel = isHardware ? '+ Add HW Output' : '+ Add Send';
+    const addLabel = isHardware ? 'Add hardware output' : 'Add send';
     const open = picker === category;
     const options = !open ? [] : isHardware
       ? hardwareChoices(Array.isArray(outputs) ? outputs : [], stereo).map(output => ({ value: output.dst_chan, label: output.label }))
@@ -221,8 +221,16 @@ function RoutingControls({ active, track, tracks, locked, request }: Omit<Props,
       <section class="inspector-section" aria-label={title}>
         <div class="routing-heading">
           <h3>{title}</h3>
-          <button type="button" disabled={blocked} aria-expanded={open} onClick={() => togglePicker(category)}>
-            {open ? 'Cancel' : addLabel}
+          <button
+            type="button"
+            class={open ? 'routing-cancel-btn' : 'routing-add-btn'}
+            disabled={blocked}
+            aria-expanded={open}
+            aria-label={open ? `Cancel ${addLabel.toLowerCase()}` : addLabel}
+            title={open ? 'Cancel' : addLabel}
+            onClick={() => togglePicker(category)}
+          >
+            {open ? 'Cancel' : '+'}
           </button>
         </div>
         {open && (

@@ -630,7 +630,7 @@ describe('TrackInspector UI', () => {
     });
     expect(text(tree)).not.toContain('Master / Parent Send');
     expect(text(tree)).not.toContain('Track / Bus Sends');
-    const add = nodes(tree).find(n => text(n) === '+ Add HW Output' && n.type === 'button');
+    const add = nodes(tree).find(n => n.type === 'button' && n.props['aria-label'] === 'Add hardware output');
     (add!.props.onClick as () => void)();
     renderInspector();
     flushEffects();
