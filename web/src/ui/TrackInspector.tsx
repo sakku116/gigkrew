@@ -194,6 +194,27 @@ export function TrackInspector({
     void loadFx();
   }, [track]);
 
+  useEffect(() => {
+    if (tab !== 'fx' || selectedFx === null) return;
+    let active = true;
+    const fxIndex = selectedFx;
+    const timer = setInterval(async () => {
+      if (paramInFlight.current.size > 0 || paramQueued.current.size > 0) return;
+      try {
+        const list = await fetchFxParams(request, track, fxIndex);
+        if (active && paramInFlight.current.size === 0 && paramQueued.current.size === 0) {
+          setParams(list);
+        }
+      } catch {
+        // Keep current values during transient poll errors.
+      }
+    }, 1500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [tab, selectedFx, track, request]);
+
   function selectPlugin(fxIndex: number) {
     if (selectedFx === fxIndex) {
       setSelectedFx(null);

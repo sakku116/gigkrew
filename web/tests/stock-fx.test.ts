@@ -27,12 +27,16 @@ describe('stock FX', () => {
     expect(stockFxLayout('Other plugin', params)).toBeNull();
   });
 
-  it('parses formatted frequency and gain values', () => {
+  it('parses formatted frequency and gain values including bare REAPER numbers', () => {
     expect(parseFrequency('250.0 Hz')).toBe(250);
     expect(parseFrequency('2.4 kHz')).toBe(2400);
+    expect(parseFrequency('137.5')).toBe(137.5);
     expect(parseFrequency('invalid')).toBeNull();
     expect(parseDb('+3.5 dB')).toBe(3.5);
+    expect(parseDb('-6.2')).toBe(-6.2);
+    expect(parseDb('0.0')).toBe(0);
     expect(parseDb('-inf dB')).toBe(-Infinity);
+    expect(parseDb('-inf')).toBe(-Infinity);
     expect(parseDb('unknown')).toBeNull();
   });
 

@@ -34,15 +34,15 @@ export function parseReaEqBands(params: readonly ReaperFxParam[]): EqBand[] {
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export function parseFrequency(display: string): number | null {
-  const match = /^\s*([\d.]+)\s*(k?hz)\b/i.exec(display);
+  const match = /^\s*([\d.]+)\s*(k?hz)?\s*$/i.exec(display);
   if (!match) return null;
-  const value = Number(match[1]) * (match[2].toLowerCase() === 'khz' ? 1000 : 1);
+  const value = Number(match[1]) * (match[2]?.toLowerCase() === 'khz' ? 1000 : 1);
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 export function parseDb(display: string): number | null {
-  if (/^\s*-inf(?:inity)?\s*dB\b/i.test(display)) return -Infinity;
-  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*dB\b/i.exec(display);
+  if (/^\s*-inf(?:inity)?(?:\s*dB)?\s*$/i.test(display)) return -Infinity;
+  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*dB)?\s*$/i.exec(display);
   if (!match) return null;
   const value = Number(match[1]);
   return Number.isFinite(value) ? value : null;
