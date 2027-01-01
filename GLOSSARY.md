@@ -11,6 +11,15 @@ Canonical terms used in specs, code identifiers, tests, and UI labels. Keep nami
 - **Loopback Pair**: Two separate virtual MIDI ports (`GigKrew-to-DAW` and `DAW-to-GigKrew`) required to avoid MIDI feedback loops in bidirectional MCU communication.
 - **Demo Rig**: The built-in virtual DAW simulator (`--demo`) inside the Bridge that models a live band session (source tracks, a collapsible `DRUMS` folder, FOH/IEM buses, meters, sends, plugins, transport, and setlist markers) without an open DAW or virtual MIDI driver.
 
+## REAPER Native terms
+
+- **REAPER Native**: GigKrew's primary backend talking directly to REAPER's built-in localhost Web Browser Interface (`/_/`) plus the optional FX Helper script, requiring no virtual MIDI drivers.
+- **FX Helper (`gigkrew_fx.lua`)**: The small Lua script installed explicitly into REAPER's `Scripts/GigKrew/` directory (`v2` in GigKrew `0.2.0`). It handles per-track FX inspection, `ReaEQ` named-config band states, `ReaComp` gain reduction, `Open on PC`, and atomic silent routing creation via ExtState RPC.
+- **Track/Bus Send**: A signal send from one REAPER track to another track or bus (such as reverb, delay, or a monitor bus), with level, pan, mute, and mode (`Post-Fader`, `Pre-Fader (Post-FX)`, or `Pre-FX`).
+- **Hardware Output**: A direct stereo or mono route from a REAPER track or the Master bus to a physical audio interface output channel.
+- **Master/Parent Send**: The per-track toggle controlling whether a track feeds its parent folder or the Master bus directly.
+- **Stock FX UI**: Dedicated touch controls built into the Surface for REAPER stock plugins (`ReaEQ`, `ReaComp`, `ReaVerbate`), paired with `Open on PC` and a searchable, prefix-grouped `Raw Params` fallback for third-party plugins.
+
 ## Mixer and control terms
 
 - **Bank**: The active window of 8 consecutive DAW Strips exposed by MCU, navigated left or right by 8 tracks (Bank) or 1 track (Channel).

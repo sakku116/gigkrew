@@ -2,7 +2,9 @@
 
 Mobile REAPER remote and live mixing companion for bands.
 
-Walk into the room during soundcheck, adjust your own tracks, folders, and plugins from your phone over local Wi-Fi, and tuck the launcher into the system tray. No internet connection, no cloud account, and no app store install required.
+Walk into the room during soundcheck, adjust your own tracks, folders, sends, and plugins from your phone over local Wi-Fi, and tuck the launcher into the system tray. No internet connection, no cloud account, and no app store install required.
+
+Latest release: [GigKrew v0.2.0](https://github.com/sakku116/gigkrew/releases/tag/v0.2.0) (Windows `x86_64`, macOS Apple Silicon, Linux `x86_64`).
 
 ```mermaid
 flowchart LR
@@ -41,7 +43,7 @@ Prebuilt binaries require no Rust or Node.js. GigKrew does not silently install 
 irm https://raw.githubusercontent.com/sakku116/gigkrew/main/scripts/install.ps1 | iex
 ```
 
-Or via Scoop:
+Or via Scoop (using the `gigkrew.json` manifest attached to each release or this repo):
 
 ```powershell
 scoop bucket add gigkrew https://github.com/sakku116/gigkrew
@@ -54,11 +56,7 @@ scoop install gigkrew
 curl -fsSL https://raw.githubusercontent.com/sakku116/gigkrew/main/scripts/install.sh | sh
 ```
 
-Or via Homebrew (available once the first public release is published):
-
-```sh
-brew install sakku116/tap/gigkrew
-```
+Each GitHub Release also includes `SHA256SUMS.txt`, `gigkrew.json` (Scoop), and `gigkrew.rb` (Homebrew).
 
 ### 2. One-time REAPER setup
 
@@ -71,6 +69,8 @@ gigkrew setup --reaper-native
 
 3. Restart REAPER once so the FX helper action registers.
 
+> Upgrading from `v0.1.0`? Open the Desktop Launcher and click **Update FX Helper** (or re-run `gigkrew setup --reaper-native`), then restart REAPER once to enable `v2` routing, `ReaEQ` band toggles/types, and live `ReaComp` gain reduction. GigKrew never overwrites your installed helper script silently at startup.
+
 No virtual MIDI drivers, no Java extensions, and no external plugins are needed for REAPER Native.
 
 ### 3. Launch and mix from your phone
@@ -81,6 +81,22 @@ No virtual MIDI drivers, no Java extensions, and no external plugins are needed 
 4. Close the launcher window to tuck GigKrew into the system tray while you play. Use **Show GigKrew** in the tray menu to bring back the QR code, or **Quit** to stop the server.
 
 > Tip: Add the page to your phone's home screen from Chrome or Safari so it opens full-screen without browser bars.
+
+## Everyday mixing with Routing and FX
+
+- **Routing & Hardware Outputs:** Click **Sends** on a desktop strip (or tap a track name -> **Sends** on mobile) to toggle **Master / Parent Send**, add or delete Track/Bus sends (folders and buses appear first), and route stereo or mono **Hardware Outputs** using REAPER's real output names. On **Master**, open the inspector to manage Master Hardware Outputs. New sends and hardware outputs are injected directly into the track state at `-inf dB` (`0.0`) so adding a route never causes a loud spike.
+- **Send modes & Guard Mode:** Switch between `Post-Fader`, `Pre-Fader (Post-FX)`, and `Pre-FX`. Track Hardware Outputs default to `Pre-Fader (Post-FX)` for safe monitor feeds; Track/Bus Sends and Master Hardware Outputs default to `Post-Fader`. When **Lock** is on, Mute and Delete require Guard Mode unlock/hold.
+- **Stock plugin touch UIs:** Tap any **ReaEQ**, **ReaComp**, or **ReaVerbate** slot for a dedicated touch view. In **ReaEQ**, drag numbered band nodes across the native `30 Hz` to `24 kHz` grid, flip individual bands **ON/OFF**, and change filter types (`Low Shelf`, `Band`, `High Shelf`, `High Pass`, `Low Pass`, `Notch`, `Band Pass`, `All Pass`). In **ReaComp**, watch the live Gain Reduction bar while dialing threshold and ratio.
+- **Third-party plugins & Open on PC:** Tap **Open on PC** to pop open the native plugin window on your laptop, or use **Raw Params** to filter and tweak parameters. Plugins with hundreds or thousands of parameters are automatically grouped into collapsible prefix trees (with single-child paths collapsed) and start folded when a plugin has more than 24 parameters so scrolling stays fast.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Phone cannot reach GigKrew | Confirm laptop and phone share the same Wi-Fi (not guest/isolated Wi-Fi), check Windows Firewall allows `gigkrew.exe` on TCP `8787` (**Private** profile), or use a dedicated 5 GHz router / laptop hotspot. |
+| FX or Routing says helper is missing or `v1` | Click **Install FX Helper** or **Update FX Helper** in the Desktop Launcher (or run `gigkrew setup --reaper-native`), then restart REAPER once. |
+| Track or plugin changes in REAPER feel slow to appear | GigKrew polls transport/tracks at 20 Hz and selected FX parameters every 1.5 s while idle. Confirm REAPER's Web Interface is enabled on the same port shown in the launcher (default `8080`). |
+| Closed the window and want the QR code back | Right-click the GigKrew system tray icon and click **Show GigKrew** (or **Open in Browser**). Use **Quit** to stop the server cleanly. |
 
 ## Stage networking tips
 

@@ -95,8 +95,9 @@ Drives the primary REAPER Native experience over REAPER's built-in localhost Web
 
 - Polls `TRANSPORT;TRACK;MARKER` at 20 Hz plus cached `GET/TRACK/{i}/I_FOLDERDEPTH` and `GET/TRACK/{i}/I_SPACER` queries to compute nested `folder_depth`, `parent_index`, and visual spacer gaps for every track in exact project order (`1..=N`) alongside Master (`0`).
 - Maps REAPER's quartic volume taper (`norm = (vol / 3.9810717055)^0.25`) to `0..1` fader positions (`0.70794576` = `0.0 dB` unity) and absolute `-1..+1` `D_PAN` values.
-- Runs serialized ExtState RPC calls against `Scripts/GigKrew/gigkrew_fx.lua` (installed via `gigkrew setup --reaper-native`) for per-track plugin listing, bypass toggling, parameter listing, and live parameter editing with REAPER-formatted display values.
-- Exposes per-track sends (`GET /api/reaper/tracks/{track}/sends` and `POST /api/reaper/tracks/{track}/sends/{send}`).
+- Runs serialized ExtState RPC calls against `Scripts/GigKrew/gigkrew_fx.lua` `v2` (installed or upgraded explicitly via `gigkrew setup --reaper-native` or the launcher button) for per-track plugin listing, bypass toggling, parameter listing/editing with REAPER-formatted display values, `Open on PC` (`TrackFX_Show`), `ReaComp` gain reduction polling, and `ReaEQ` `BANDENABLED`/`BANDTYPE` reads and updates.
+- Manages full per-track and Master routing (`Master / Parent Send`, Track/Bus sends, stereo/mono Hardware Outputs, real hardware output names, send mode `Post-Fader` / `Pre-Fader (Post-FX)` / `Pre-FX`, and delete). New sends and hardware outputs are injected directly into the REAPER track state chunk at `vol = 0` (`-inf dB`) to prevent a `0 dB` audio spike on creation.
+- Reports `fx_bridge_version` (`0`, `1`, or `2`) on `ReaperSnapshot` so the UI and launcher can prompt for an opt-in helper upgrade without overwriting the script silently at startup.
 
 ### 4. `BridgeServer` (Rust, HTTP/WebSocket host)
 
@@ -129,7 +130,7 @@ Adapters:
 
 Pure touch UI driven by `RigConnection` snapshots and local `GuardMode` state (`web/src/guard.ts`). No raw MIDI bytes or REAPER wire strings exist in the browser.
 
-- **REAPER Native mode (`ReaperDeck` + `TrackInspector`)**: adapts across three layouts: desktop console (Master sticky on the left, all tracks `1..=N` left-to-right with dB-scaled vertical faders, bipolar `L / C / R` pan, header-only track colors, `I_SPACER` empty gaps, blank-space folder indentation, icon-chevron collapse), phone landscape (1-line stretched headers, full-height vertical faders, floating `GK` top-panel toggle, tap track name for quick actions + FX/Sends), and phone portrait (full-width horizontal faders, sticky bottom Master, floating `GK` toggle, tap track name for inline action tray). `TrackInspector` handles per-track FX plugins (bypass, search, live parameter sliders) and Sends (mute, level, pan). Markers controls are hidden in REAPER mode to keep stage navigation focused.
+- **REAPER Native mode (`ReaperDeck` + `TrackInspector` + `RoutingPanel` + `StockFxPanel` + `FxParamTree`)**: adapts across three layouts: desktop console (Master sticky on the left, all tracks `1..=N` left-to-right with dB-scaled vertical faders, bipolar `L / C / R` pan, header-only track colors, `I_SPACER` empty gaps, blank-space folder indentation, icon-chevron collapse, and compact offline Lucide icons including a direct `Sends` button), phone landscape (1-line stretched headers with safe `minmax(0, 1fr)` truncation, full-height vertical faders, floating `GK` top-panel toggle, tap track name for quick actions + FX/Sends), and phone portrait (full-width horizontal faders with 12-segment horizontal meters, sticky bottom Master, floating `GK` toggle, tap track name for inline action tray). `TrackInspector` hosts `RoutingPanel` (Master/Parent Send, Track/Bus Sends, Hardware Outputs, compact `+` creation buttons, Guard Mode holds) and FX inspection (`StockFxPanel` for `ReaEQ`, `ReaComp`, `ReaVerbate`, plus `Open on PC` and prefix-grouped collapsible `FxParamTree` fallback). Markers controls are hidden in REAPER mode to keep stage navigation focused.
 - **MCU / Demo mode (`MixerDeck` + `DetailOverlay`)**: renders 8 Strips and the Master Fader with horizontal scroll on narrow screens, plus `DetailOverlay` for Plug-In parameters and Sends-on-Faders.
 - `MarkerDrawer` displays full named REAPER project markers (with color dots and timestamps) in REAPER mode, or MCU Scribble Strip markers in MCU/Demo mode.
 - `SetupModal` puts REAPER Native connection and FX helper diagnostics first, with MIDI/MCU port selection, DAW checklists, and Demo Rig below.
@@ -143,7 +144,10 @@ Bridge and Surface exchange versioned JSON objects (`"v": "v1"`). Both Rust (`br
 - Client to server (`RigCommand`): `reaper` (`set_volume`, `set_pan`, `toggle_mute`, `toggle_solo`, `toggle_rec_arm`, `select_track`, `transport`, `jump_marker`), `fader_touch`, `fader_move`, `button`, `select_press`, `send_select`, `modified`, `vpot_turn`, `vpot_press`.
 - HTTP routes:
   - Auth: `GET /api/auth/status`, `POST /api/auth/login`
-  - REAPER Native: `GET /api/reaper/status`, `POST /api/reaper/connect`, `POST /api/reaper/disconnect`, `GET /api/reaper/tracks/{track}/fx`, `GET /api/reaper/tracks/{track}/fx/{fx}/params`, `POST /api/reaper/tracks/{track}/fx/{fx}/param/{param}`, `POST /api/reaper/tracks/{track}/fx/{fx}/bypass`, `GET /api/reaper/tracks/{track}/sends`, `POST /api/reaper/tracks/{track}/sends/{send}`
+  - REAPER Native:
+    - Session: `GET /api/reaper/status`, `POST /api/reaper/connect`, `POST /api/reaper/disconnect`
+    - Routing: `GET /api/reaper/hw-outputs`, `GET /api/reaper/tracks/{track}/routing`, `POST /api/reaper/tracks/{track}/master-send`, `GET|POST /api/reaper/tracks/{track}/sends`, `POST /api/reaper/tracks/{track}/sends/{send}`, `POST /api/reaper/tracks/{track}/hw-outputs`, `POST|DELETE /api/reaper/tracks/{track}/sends/{cat}/{idx}`
+    - FX: `GET /api/reaper/tracks/{track}/fx`, `GET /api/reaper/tracks/{track}/fx/{fx}/params`, `POST /api/reaper/tracks/{track}/fx/{fx}/param/{param}`, `POST /api/reaper/tracks/{track}/fx/{fx}/bypass`, `POST /api/reaper/tracks/{track}/fx/{fx}/open`, `GET /api/reaper/tracks/{track}/fx/{fx}/gr`, `GET /api/reaper/tracks/{track}/fx/{fx}/eq-bands`, `POST /api/reaper/tracks/{track}/fx/{fx}/eq-bands/{band}`
   - MIDI / MCU: `GET /api/midi/status`, `POST /api/midi/connect`, `POST /api/midi/disconnect`, `POST /api/midi/demo`
 
 ## Repository layout
@@ -155,7 +159,7 @@ Bridge and Surface exchange versioned JSON objects (`"v": "v1"`). Both Rust (`br
 | `bridge/src/launcher.rs` | Native launcher, system tray, Bridge lifecycle, and opt-in updater |
 | `bridge/src/protocol.rs` | `v1` JSON wire types for REAPER Native and MCU |
 | `bridge/src/reaper.rs` | `ReaperClient`, HTTP parser, folder depth calculation, Sends, and FX Lua RPC |
-| `bridge/assets/gigkrew_fx.lua` | REAPER Lua helper script installed by `gigkrew setup --reaper-native` |
+| `bridge/assets/gigkrew_fx.lua` | REAPER Lua helper script `v2` installed by `gigkrew setup --reaper-native` |
 | `bridge/src/engine.rs` | `MixerEngine` and MCU codec |
 | `bridge/src/server.rs` | `BridgeServer`, Access Gate, embedded PWA, REAPER and MIDI routes |
 | `bridge/src/setup.rs` | Host diagnostics, REAPER Native FX helper installer, and DrivenByMoss setup |
@@ -164,8 +168,8 @@ Bridge and Surface exchange versioned JSON objects (`"v": "v1"`). Both Rust (`br
 | `web/src/protocol.ts` | Mirrored `v1` contract, validators, dB/pan formatters, and folder visibility helper |
 | `web/src/connection.ts` | `RigConnection` + Seam 2 `SocketAdapter` with optimistic touch lock and rAF coalescing |
 | `web/src/guard.ts` | `GuardMode` rules |
-| `web/src/ui/` | `TopBar`, `ReaperDeck`, `TrackInspector`, `MixerDeck`, `Fader`, `Vpot`, `HoldButton`, `DetailOverlay`, `MarkerDrawer`, `SetupModal` |
-| `web/tests/` | Connection, protocol, REAPER UI/inspector, guard, setup, V-Pot, and swipe tests |
+| `web/src/ui/` | `TopBar`, `ReaperDeck`, `TrackInspector`, `RoutingPanel`, `StockFxPanel`, `FxParamTree`, `icons`, `MixerDeck`, `Fader`, `Vpot`, `HoldButton`, `DetailOverlay`, `MarkerDrawer`, `SetupModal` |
+| `web/tests/` | Connection, protocol, REAPER UI/inspector, routing, stock FX, param tree, guard, setup, V-Pot, and swipe tests |
 | `scripts/` | Cross-platform install scripts and Windows REAPER helper |
 
 ## Testing strategy
