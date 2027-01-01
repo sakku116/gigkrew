@@ -22,10 +22,11 @@ flowchart LR
 
 | Area | Capabilities |
 | --- | --- |
-| **Desktop Launcher** | Double-click to start the server, scan a crisp QR code or enter the 4-digit PIN, see connected phones and REAPER status, reconnect on a custom port, minimize to the system tray, and run opt-in update checks when you want. |
-| **Full REAPER Mixer** | Sticky Master on the left (bottom in phone portrait), all tracks in project order, dB-scaled faders with double-tap `0.0 dB` snap, live 12-segment meters, and bipolar `L / C / R` pan with one-tap Center reset. |
+| **Desktop Launcher** | Double-click to start the server, scan a crisp QR code or enter the 4-digit PIN, see connected phones and REAPER status, reconnect on a custom port, minimize to the system tray (with instant Windows restore), install or update the FX helper on request, and run opt-in update checks. |
+| **Full REAPER Mixer** | Sticky Master on the left (bottom in phone portrait), all tracks in project order, dB-scaled faders with double-tap `0.0 dB` snap, live 12-segment meters (horizontal below portrait faders), compact offline Lucide icon buttons on desktop, and bipolar `L / C / R` pan with one-tap Center reset. |
 | **Session Structure** | Full track names, native track colors (header-only for clean visual scanning), REAPER `I_SPACER` visual gaps, and icon-chevron folder collapse/expand. |
-| **Per-Track FX & Sends** | Tap a track's FX control to list its plugins, toggle Bypass, search parameters, adjust VST sliders with REAPER's real formatted values (`-18.0 dB`, `120 Hz`, `4.0:1`), and mix track sends. |
+| **Routing & Hardware Outputs** | Open any track's Sends panel (or Master Hardware Outputs) to toggle `Master / Parent Send`, add/delete Track or Bus sends (folder/bus tracks sorted first) and stereo/mono Hardware Outputs using real REAPER output names, switch `Post-Fader` / `Pre-Fader (Post-FX)` / `Pre-FX`, and protect Mute/Delete with Guard Mode. New sends are injected silently at `-inf dB` from sample zero. |
+| **REAPER Stock Plugin UIs & FX** | Dedicated touch UIs for **ReaEQ** (30 Hz to 24 kHz interactive curve, numbered draggable band nodes, real per-band `ON`/`OFF` and filter type selector), **ReaComp** (with live Gain Reduction bar), and **ReaVerbate**. Any plugin can open its native window on PC (**Open on PC**), and third-party plugins fall back to a searchable, prefix-grouped **Raw Params** tree. |
 | **Transport & Safety** | Play, Stop, Record, Repeat, beats/timecode readout, Access Gate (PIN + QR token), Guard Mode lock, and automatic reconnect over Wi-Fi. |
 
 ## Quick start (REAPER)

@@ -50,7 +50,7 @@ async fn handler(
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> (StatusCode, Vec<u8>) {
-    let archive_name = format!("gigkrew-v0.2.0-{}", mock.platform);
+    let archive_name = format!("gigkrew-v9.9.9-{}", mock.platform);
     let path = uri.path();
     if path.starts_with("/repos/") {
         assert!(
@@ -63,13 +63,13 @@ async fn handler(
         );
         assert_eq!(headers.get("authorization").unwrap(), "Bearer test-token");
         if path != "/repos/owner/repo/releases/latest"
-            && path != "/repos/owner/repo/releases/tags/v0.2.0"
+            && path != "/repos/owner/repo/releases/tags/v9.9.9"
         {
             return (StatusCode::NOT_FOUND, vec![]);
         }
         return (
             StatusCode::OK,
-            serde_json::json!({"tag_name":"v0.2.0", "assets": [
+            serde_json::json!({"tag_name":"v9.9.9", "assets": [
                 {"name": archive_name, "browser_download_url": format!("{}/archive", mock.base)},
                 {"name": "SHA256SUMS.txt", "browser_download_url": format!("{}/sums", mock.base)}
             ]})
@@ -187,7 +187,7 @@ async fn checks_and_guard_are_read_only() {
     assert!(run(opt).await.unwrap().contains("Update available"));
     let mut opt = options(base.clone(), &target, "linux-x86_64.tar.gz");
     opt.check_only = true;
-    opt.current_version = "0.2.0".into();
+    opt.current_version = "9.9.9".into();
     assert!(run(opt).await.unwrap().contains("Already up to date"));
     assert_eq!(std::fs::read(&target).unwrap(), b"old");
     for (path, command) in [
@@ -220,8 +220,8 @@ async fn checksum_and_archives() {
     ] {
         let base = mock_server(p, false).await;
         let mut opt = options(base, &target, p);
-        opt.version = Some("v0.2.0".into());
-        assert!(run(opt).await.unwrap().contains("Updated to v0.2.0"));
+        opt.version = Some("v9.9.9".into());
+        assert!(run(opt).await.unwrap().contains("Updated to v9.9.9"));
         assert_eq!(std::fs::read(&target).unwrap(), CONTENT);
     }
 }
@@ -235,7 +235,7 @@ async fn cli_arguments() {
         assert!(version.status.success());
         assert_eq!(
             String::from_utf8_lossy(&version.stdout).trim(),
-            "gigkrew 0.1.0"
+            format!("gigkrew {}", env!("CARGO_PKG_VERSION"))
         );
         let help = Command::new(exe)
             .args(["--demo", "--help"])
@@ -244,7 +244,7 @@ async fn cli_arguments() {
         assert!(help.status.success());
         for args in [
             vec!["update", "--check"],
-            vec!["update", "--check", "--version", "v0.2.0"],
+            vec!["update", "--check", "--version", "v9.9.9"],
         ] {
             let result = Command::new(exe)
                 .args(args)
@@ -279,14 +279,14 @@ async fn programmatic_updater_uses_offline_release_and_checksum() {
             check_update_with(&opt).unwrap(),
             UpdateAvailability::Available {
                 current: "0.1.0".into(),
-                latest: "v0.2.0".into()
+                latest: "v9.9.9".into()
             }
         );
-        opt.current_version = "0.2.0".into();
+        opt.current_version = "9.9.9".into();
         assert_eq!(
             check_update_with(&opt).unwrap(),
             UpdateAvailability::UpToDate {
-                current: "0.2.0".into()
+                current: "9.9.9".into()
             }
         );
         opt.current_exe = Path::new(r"C:\scoop\apps\gigkrew\gigkrew.exe").into();
@@ -306,7 +306,7 @@ async fn programmatic_updater_uses_offline_release_and_checksum() {
         })
         .unwrap();
         assert_eq!(outcome.previous, "0.1.0");
-        assert_eq!(outcome.installed, "v0.2.0");
+        assert_eq!(outcome.installed, "v9.9.9");
         assert!(outcome.restart_required);
         assert_eq!(std::fs::read(target_clone).unwrap(), CONTENT);
     })

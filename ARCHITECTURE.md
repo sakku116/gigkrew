@@ -16,8 +16,8 @@ Domain terms follow [GLOSSARY.md](GLOSSARY.md).
 ```mermaid
 flowchart TB
     subgraph Laptop["DAW laptop (Rust Bridge)"]
-        Reaper["REAPER Web Interface<br/>+ gigkrew_fx.lua helper"]
-        ReaperClient["ReaperClient<br/>20 Hz HTTP poller, folder depth,<br/>sends, ExtState FX RPC"]
+        Reaper["REAPER Web Interface<br/>+ gigkrew_fx.lua v2 helper"]
+        ReaperClient["ReaperClient<br/>20 Hz HTTP poller, folder depth,<br/>routing, ExtState FX RPC"]
         DAW["Other DAWs / Virtual MIDI Loopback Pair"]
         subgraph Seam1["Seam 1: MidiTransport"]
             MT["Adapters:<br/>MidirAdapter<br/>DemoRigAdapter<br/>FakeMidiTransport"]
@@ -39,7 +39,7 @@ flowchart TB
             Conn["RigConnection<br/>Adapters: BrowserSocketAdapter, FakeSocketAdapter<br/>Auto-reconnect, auth token, optimistic touch lock,<br/>rAF fader and pan coalescing"]
         end
         Guard["GuardMode<br/>Lock rules & 600 ms hold guards"]
-        Views["Surface Views<br/>TopBar, ReaperDeck, TrackInspector,<br/>MixerDeck, DetailOverlay,<br/>MarkerDrawer, SetupModal"]
+        Views["Surface Views<br/>TopBar, ReaperDeck, TrackInspector,<br/>RoutingPanel, StockFxPanel, FxParamTree,<br/>MixerDeck, DetailOverlay, MarkerDrawer, SetupModal"]
 
         Conn --> Views
         Guard --> Views
