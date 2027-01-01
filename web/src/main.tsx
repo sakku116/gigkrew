@@ -172,6 +172,8 @@ function Surface() {
           color={inspectedInfo.color}
           sendCount={inspectedInfo.sendCount}
           fxBridgeReady={reaperSnapshot.fx_bridge_ready}
+          fxBridgeVersion={reaperSnapshot.fx_bridge_version}
+          tracks={reaperSnapshot.tracks}
           locked={locked}
           disabled={disabled}
           trackState={inspectedInfo.trackState}

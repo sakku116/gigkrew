@@ -74,7 +74,6 @@ import {
 import type {
   ReaperFxInfo,
   ReaperFxParam,
-  ReaperSendSnapshot,
   ReaperSnapshot,
   ReaperTrackSnapshot,
   RigCommand,
@@ -467,6 +466,7 @@ describe('TrackInspector UI', () => {
       color: '#3498db',
       sendCount: 1,
       fxBridgeReady: false,
+      tracks: [],
       locked: false,
       request: fakeReq,
       close: () => {},
@@ -485,9 +485,14 @@ describe('TrackInspector UI', () => {
       { index: 1, name: 'Low Shelf Gain', value: 0.4, display: '-3.5 dB' },
       { index: 2, name: 'Wet Mix', value: 1.0, display: '100%' },
     ];
-    const sendsData: ReaperSendSnapshot[] = [
-      { index: 0, target_track: 5, target_name: 'IEM Drummer', volume_norm: REAPER_UNITY_NORM, db_tenths: 0, pan: -0.25, mute: false },
-    ];
+    const routing = {
+      master_send: true,
+      sends: [{ index: 0, dest_track: 5, dest_name: 'IEM Drummer', volume_norm: 0, db_tenths: null, pan: -0.25, mute: false, mode: 0 }],
+      hw_outputs: [],
+    };
+    let finishFirstLevel!: (response: Response) => void;
+    const firstLevel = new Promise<Response>(resolve => { finishFirstLevel = resolve; });
+    const routePath = '/api/reaper/tracks/2/sends/0/0';
 
     const fakeReq = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === '/api/reaper/tracks/2/fx') return new Response(JSON.stringify(fxData));
@@ -496,17 +501,24 @@ describe('TrackInspector UI', () => {
         const body = JSON.parse(String(init.body)) as { enabled: boolean };
         return new Response(JSON.stringify({ enabled: body.enabled }));
       }
-      if (path === '/api/reaper/tracks/2/sends') return new Response(JSON.stringify(sendsData));
+      if (path === '/api/reaper/tracks/2/routing') return new Response(JSON.stringify(routing));
+      if (path === routePath) {
+        const change = JSON.parse(String(init?.body));
+        if (change.field === 'vol' && change.value === 0.1) return firstLevel;
+        return new Response('{"ok":true}');
+      }
       return new Response('not found', { status: 404 });
     });
 
-    const renderInspector = () => renderRoot(TrackInspector, {
+    const renderInspector = (locked = false) => renderRoot(TrackInspector, {
       track: 2,
       name: 'Drums Bus',
       color: '#3498db',
       sendCount: 1,
       fxBridgeReady: true,
-      locked: false,
+      fxBridgeVersion: 2,
+      tracks: [],
+      locked,
       request: fakeReq,
       close: () => {},
     });
@@ -551,11 +563,88 @@ describe('TrackInspector UI', () => {
     const sendsTab = nodes(tree).find(n => n.type === 'button' && n.props.role === 'tab' && text(n).includes('Sends'));
     expect(sendsTab).toBeDefined();
     (sendsTab!.props.onClick as () => void)();
+    renderInspector();
+    flushEffects();
     await vi.waitFor(() => {
       tree = renderInspector();
       expect(text(tree)).toContain('IEM Drummer');
     });
     expect(text(tree)).toContain('25%L');
+    expect(text(tree)).toContain('Master / Parent Send');
+    expect(text(tree)).toContain('Hardware Outputs');
+    const level = nodes(tree).find(n => n.props['aria-label'] === 'Level for IEM Drummer');
+    expect(level?.props.value).toBe(0);
+    expect(level?.props['aria-valuetext']).toBe('-inf dB');
+    expect(nodes(tree).find(n => n.props['aria-label'] === 'Delete IEM Drummer, hold to confirm')).toBeDefined();
+    tree = renderInspector(true);
+    expect(nodes(tree).find(n => n.props['aria-label'] === 'Delete IEM Drummer, hold to confirm')).toBeUndefined();
+    expect(nodes(tree).find(n => n.props['aria-label'] === 'Mute IEM Drummer, hold to confirm')).toBeDefined();
+
+    // The final drag value must reach REAPER before a routing change refreshes the rows.
+    tree = renderInspector();
+    const levelInput = nodes(tree).find(n => n.props['aria-label'] === 'Level for IEM Drummer');
+    const changeLevel = levelInput!.props.onInput as (event: unknown) => void;
+    for (const valueAsNumber of [0.1, 0.2, 0.3]) changeLevel({ currentTarget: { valueAsNumber } });
+    const mode = nodes(tree).find(n => n.props['aria-label'] === 'Send Mode for IEM Drummer');
+    (mode!.props.onChange as (event: unknown) => void)({ currentTarget: { value: '3' } });
+    const writes = () => fakeReq.mock.calls.filter(([path]) => path === routePath).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(writes()).toEqual([{ field: 'vol', value: 0.1 }]);
+    finishFirstLevel(new Response('{"ok":true}'));
+    await vi.waitFor(() => {
+      expect(writes()).toEqual([{ field: 'vol', value: 0.1 }, { field: 'vol', value: 0.3 }, { field: 'mode', value: 3 }]);
+      expect(fakeReq.mock.lastCall?.[0]).toBe('/api/reaper/tracks/2/routing');
+    });
+  });
+
+  it('shows only Hardware Outputs on Master and adds the selected mono channel in Post-Fader mode', async () => {
+    resetHooks();
+    const path = '/api/reaper/tracks/0';
+    const stereo = { dst_chan: 0, stereo: true, label: 'Main L / Main R' };
+    const mono = { dst_chan: 1, stereo: false, label: 'Main R' };
+    const request = vi.fn(async (url: string) => {
+      if (url === `${path}/routing`) return Response.json({ master_send: false, sends: [], hw_outputs: [] });
+      if (url === '/api/reaper/hw-outputs') return Response.json([stereo, mono]);
+      return Response.json({ ok: true });
+    });
+    const renderInspector = (fxBridgeVersion = 2) => renderRoot(TrackInspector, {
+      track: 0, name: 'Master', color: null, sendCount: 0, fxBridgeReady: true, fxBridgeVersion,
+      tracks: [], locked: false, request, close: () => {},
+    });
+    let tree = renderInspector(1);
+    const sendsTab = nodes(tree).find(n => n.props.role === 'tab' && text(n).includes('Sends'));
+    (sendsTab!.props.onClick as () => void)();
+    expect(text(renderInspector(1))).toContain('Routing requires REAPER FX Helper v2');
+    renderInspector();
+    flushEffects();
+    await vi.waitFor(() => {
+      tree = renderInspector();
+      expect(text(tree)).toContain('Hardware Outputs');
+    });
+    expect(text(tree)).not.toContain('Master / Parent Send');
+    expect(text(tree)).not.toContain('Track / Bus Sends');
+    const add = nodes(tree).find(n => text(n) === '+ Add HW Output' && n.type === 'button');
+    (add!.props.onClick as () => void)();
+    renderInspector();
+    flushEffects();
+    await vi.waitFor(() => {
+      tree = renderInspector();
+      expect(text(tree)).toContain(stereo.label);
+    });
+    const channelType = nodes(tree).find(n => n.type === 'select' && n.props.value === 'stereo');
+    (channelType!.props.onChange as (event: unknown) => void)({ currentTarget: { value: 'mono' } });
+    tree = renderInspector();
+    expect(text(tree)).toContain(mono.label);
+    expect(text(tree)).not.toContain(stereo.label);
+    const output = nodes(tree).find(n => n.props['aria-label'] === 'Hardware output');
+    (output!.props.onChange as (event: unknown) => void)({ currentTarget: { value: '1' } });
+    const form = nodes(renderInspector()).find(n => n.type === 'form');
+    (form!.props.onSubmit as (event: unknown) => void)({ preventDefault: () => {} });
+    await vi.waitFor(() => {
+      expect(request).toHaveBeenCalledWith(`${path}/hw-outputs`, expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ dst_chan: 1, stereo: false, mode: 0 }),
+      }));
+      expect(request.mock.calls.filter(([url]) => url === `${path}/routing`)).toHaveLength(2);
+    });
   });
 
   it('binds fader drag handlers strictly to the cap box, not the range input line', () => {

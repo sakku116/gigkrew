@@ -1,22 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { guardRule } from '../guard';
-import {
-  REAPER_UNITY_NORM,
-  formatDbTenths,
-  reaperNormToDbTenths,
-} from '../protocol';
 import type {
   ReaperFxBypassResult,
   ReaperFxInfo,
   ReaperFxParam,
   ReaperFxParamResult,
   ReaperMasterSnapshot,
-  ReaperSendSnapshot,
   ReaperTrackSnapshot,
   RigCommand,
 } from '../protocol';
 import { HoldButton } from './HoldButton';
 import { ReaperPan } from './ReaperDeck';
+import { RoutingPanel } from './RoutingPanel';
 
 export type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -75,27 +70,6 @@ export async function postFxBypass(
   return response.json();
 }
 
-export async function fetchTrackSends(request: RequestFn, track: number): Promise<ReaperSendSnapshot[]> {
-  const response = await request(`/api/reaper/tracks/${track}/sends`);
-  if (!response.ok) throw new Error(await readError(response, 'Could not load track sends'));
-  return response.json();
-}
-
-export async function postTrackSend(
-  request: RequestFn,
-  track: number,
-  send: number,
-  patch: { volume_norm?: number; pan?: number; mute?: boolean; touch_end?: boolean },
-): Promise<ReaperSendSnapshot[]> {
-  const response = await request(`/api/reaper/tracks/${track}/sends/${send}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  if (!response.ok) throw new Error(await readError(response, 'Could not update track send'));
-  return response.json();
-}
-
 export function filterFxParams(params: readonly ReaperFxParam[], query: string): ReaperFxParam[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...params];
@@ -113,6 +87,8 @@ export interface TrackInspectorProps {
   color: string | null;
   sendCount: number;
   fxBridgeReady: boolean;
+  fxBridgeVersion?: number;
+  tracks: readonly ReaperTrackSnapshot[];
   locked: boolean;
   disabled?: boolean;
   trackState?: ReaperTrackSnapshot | null;
@@ -129,6 +105,8 @@ export function TrackInspector({
   color,
   sendCount,
   fxBridgeReady,
+  fxBridgeVersion,
+  tracks,
   locked,
   disabled = false,
   trackState = null,
@@ -147,15 +125,10 @@ export function TrackInspector({
   const [params, setParams] = useState<ReaperFxParam[]>([]);
   const [paramsLoading, setParamsLoading] = useState(false);
   const [paramFilter, setParamFilter] = useState('');
-  const [sends, setSends] = useState<ReaperSendSnapshot[]>([]);
-  const [sendsLoading, setSendsLoading] = useState(false);
-  const [sendsError, setSendsError] = useState('');
 
   const dialogRef = useRef<HTMLElement>(null);
   const paramInFlight = useRef<Set<number>>(new Set());
   const paramQueued = useRef<Map<number, number>>(new Map());
-  const sendInFlight = useRef<Set<number>>(new Set());
-  const sendQueued = useRef<Map<number, { volume_norm?: number; pan?: number; mute?: boolean; touch_end?: boolean }>>(new Map());
   const alive = useRef(true);
 
   useEffect(() => {
@@ -210,26 +183,6 @@ export function TrackInspector({
     }
   }
 
-  async function loadSends() {
-    if (track === 0) {
-      setSends([]);
-      setSendsError('');
-      return;
-    }
-    setSendsLoading(true);
-    setSendsError('');
-    try {
-      const list = await fetchTrackSends(request, track);
-      if (!alive.current) return;
-      setSends(list);
-    } catch (err) {
-      if (!alive.current) return;
-      setSendsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (alive.current) setSendsLoading(false);
-    }
-  }
-
   useEffect(() => {
     setSelectedFx(null);
     setParams([]);
@@ -237,10 +190,7 @@ export function TrackInspector({
     setHelperMissing(!fxBridgeReady);
     paramQueued.current.clear();
     paramInFlight.current.clear();
-    sendQueued.current.clear();
-    sendInFlight.current.clear();
     void loadFx();
-    if (track > 0) void loadSends();
   }, [track]);
 
   function selectPlugin(fxIndex: number) {
@@ -301,50 +251,7 @@ export function TrackInspector({
     void flushParam(fxIndex, paramIndex);
   }
 
-  async function flushSend(sendIndex: number) {
-    if (sendInFlight.current.has(sendIndex)) return;
-    const patch = sendQueued.current.get(sendIndex);
-    if (!patch) return;
-    sendQueued.current.delete(sendIndex);
-    sendInFlight.current.add(sendIndex);
-    try {
-      const updated = await postTrackSend(request, track, sendIndex, patch);
-      if (!alive.current) return;
-      if (!sendQueued.current.has(sendIndex)) {
-        setSends(updated);
-      }
-    } catch (err) {
-      if (alive.current) setSendsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      sendInFlight.current.delete(sendIndex);
-      if (alive.current && sendQueued.current.has(sendIndex)) {
-        void flushSend(sendIndex);
-      }
-    }
-  }
-
-  function updateSend(
-    sendIndex: number,
-    patch: { volume_norm?: number; pan?: number; mute?: boolean; touch_end?: boolean },
-  ) {
-    setSends(list => list.map(s => {
-      if (s.index !== sendIndex) return s;
-      return {
-        ...s,
-        ...(patch.volume_norm !== undefined
-          ? { volume_norm: patch.volume_norm, db_tenths: reaperNormToDbTenths(patch.volume_norm) }
-          : {}),
-        ...(patch.pan !== undefined ? { pan: patch.pan } : {}),
-        ...(patch.mute !== undefined ? { mute: patch.mute } : {}),
-      };
-    }));
-    const prev = sendQueued.current.get(sendIndex) ?? {};
-    sendQueued.current.set(sendIndex, { ...prev, ...patch });
-    void flushSend(sendIndex);
-  }
-
   const filteredParams = filterFxParams(params, paramFilter);
-  const effectiveSendCount = sends.length > 0 ? sends.length : sendCount;
   const muteRule = guardRule(locked, 'mute');
   const btnBlocked = disabled || guardRule(locked, 'strip_button') === 'blocked';
 
@@ -445,12 +352,9 @@ export function TrackInspector({
             role="tab"
             class="inspector-tab"
             aria-selected={tab === 'sends'}
-            onClick={() => {
-              setTab('sends');
-              if (track > 0 && sends.length === 0 && !sendsLoading) void loadSends();
-            }}
+            onClick={() => setTab('sends')}
           >
-            Sends {effectiveSendCount > 0 ? <span class="inspector-count">{effectiveSendCount}</span> : null}
+            Sends {sendCount > 0 ? <span class="inspector-count">{sendCount}</span> : null}
           </button>
         </div>
 
@@ -461,7 +365,7 @@ export function TrackInspector({
         )}
 
         <div class="inspector-body">
-          {tab === 'fx' ? (
+          {tab === 'fx' && (
             <section class="inspector-section" aria-label="Track FX">
               {(helperMissing || !fxBridgeReady) && fxList.length === 0 && (
                 <div class="inspector-helper-card" role="status">
@@ -583,84 +487,9 @@ export function TrackInspector({
                 })}
               </div>
             </section>
-          ) : (
-            <section class="inspector-section" aria-label="Track Sends">
-              {track === 0 ? (
-                <p class="inspector-empty">Master bus has no track sends. Use the FX tab for master bus plugins.</p>
-              ) : (
-                <>
-                  {sendsError && <p class="setup-alert" role="alert">{sendsError}</p>}
-                  {sendsLoading && sends.length === 0 && <p class="inspector-empty">Loading sends\u2026</p>}
-                  {!sendsLoading && sends.length === 0 && !sendsError && (
-                    <p class="inspector-empty">No sends configured on this track.</p>
-                  )}
-                  <div class="inspector-sends-list">
-                    {sends.map(sendItem => {
-                      const target = sendItem.target_name || `Track ${sendItem.target_track}`;
-                      const dbLabel = formatDbTenths(sendItem.db_tenths);
-                      return (
-                        <div key={sendItem.index} class="inspector-send-card" data-muted={sendItem.mute}>
-                          <div class="inspector-send-head">
-                            <span class="inspector-fx-idx">S{sendItem.index + 1}</span>
-                            <strong class="inspector-send-target">{target}</strong>
-                            <HoldButton
-                              label={sendItem.mute ? 'Muted' : 'Mute'}
-                              accessibleLabel={`Mute send to ${target}`}
-                              className="led inspector-send-mute mute"
-                              led={sendItem.mute ? 'on' : 'off'}
-                              pressed={sendItem.mute}
-                              disabled={muteRule === 'blocked'}
-                              hold={muteRule === 'hold'}
-                              action={() => updateSend(sendItem.index, { mute: !sendItem.mute })}
-                            />
-                          </div>
-
-                          <div class="inspector-send-vol">
-                            <div class="inspector-param-head">
-                              <label htmlFor={`send-vol-${sendItem.index}`}>Level</label>
-                              <button
-                                type="button"
-                                class="inspector-param-val inspector-unity-btn"
-                                disabled={locked}
-                                title="Tap to snap send level to 0.0 dB"
-                                aria-label={`Reset send level to ${target} to 0.0 dB (current ${dbLabel})`}
-                                onClick={() => updateSend(sendItem.index, { volume_norm: REAPER_UNITY_NORM, touch_end: true })}
-                              >
-                                {dbLabel}
-                              </button>
-                            </div>
-                            <input
-                              id={`send-vol-${sendItem.index}`}
-                              type="range"
-                              class="inspector-slider inspector-send-slider"
-                              min={0}
-                              max={1}
-                              step={0.002}
-                              value={sendItem.volume_norm}
-                              disabled={locked}
-                              aria-label={`Send level to ${target}`}
-                              aria-valuetext={dbLabel}
-                              onInput={event => updateSend(sendItem.index, { volume_norm: event.currentTarget.valueAsNumber, touch_end: false })}
-                              onChange={event => updateSend(sendItem.index, { volume_norm: event.currentTarget.valueAsNumber, touch_end: true })}
-                            />
-                          </div>
-
-                          <div class="inspector-send-pan">
-                            <ReaperPan
-                              pan={sendItem.pan}
-                              label={`Send pan to ${target}`}
-                              disabled={locked}
-                              onChange={(pan, touch_end) => updateSend(sendItem.index, { pan, touch_end })}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </section>
           )}
+          <RoutingPanel key={track} active={tab === 'sends'} track={track} tracks={tracks}
+            fxBridgeVersion={fxBridgeVersion} locked={locked} disabled={disabled} request={request} />
         </div>
       </aside>
     </div>
