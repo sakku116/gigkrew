@@ -913,6 +913,14 @@ pub fn build_router(state: Arc<BridgeState>) -> Router {
             post(reaper_open_fx),
         )
         .route("/api/reaper/tracks/{track}/fx/{fx}/gr", get(reaper_fx_gr))
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/eq-bands",
+            get(reaper_eq_bands),
+        )
+        .route(
+            "/api/reaper/tracks/{track}/fx/{fx}/eq-bands/{band}",
+            post(reaper_set_eq_band),
+        )
         .route("/api/reaper/hw-outputs", get(reaper_hw_outputs))
         .route("/api/reaper/tracks/{track}/routing", get(reaper_routing))
         .route(
@@ -1233,6 +1241,32 @@ async fn reaper_set_fx_bypass(
         &state,
         client.set_fx_bypass(track, fx, request.enabled).await,
     )
+}
+async fn reaper_eq_bands(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx)): Path<(u32, u32)>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    let client = fx_client(&state)?;
+    let result = client
+        .eq_bands(track, fx)
+        .await
+        .map(|enabled| serde_json::json!({ "enabled": enabled }));
+    fx_result(&state, result)
+}
+async fn reaper_set_eq_band(
+    State(state): State<Arc<BridgeState>>,
+    Path((track, fx, band)): Path<(u32, u32, u32)>,
+    Json(request): Json<SetFxBypass>,
+) -> Result<Json<serde_json::Value>, FxError> {
+    if band > 31 {
+        return Err(fx_error(StatusCode::BAD_REQUEST, "Invalid band index"));
+    }
+    let client = fx_client(&state)?;
+    let result = client
+        .set_eq_band(track, fx, band, request.enabled)
+        .await
+        .map(|enabled| serde_json::json!({ "enabled": enabled }));
+    fx_result(&state, result)
 }
 
 async fn reaper_hw_outputs(

@@ -2383,7 +2383,10 @@ h1 {
 .stock-eq-node[data-selected="true"] { fill: var(--signal); }
 .stock-eq-node-label { fill: var(--signal) !important; font: 700 9.5px var(--mono) !important; }
 .stock-eq-node-label[data-selected="true"] { fill: var(--bay) !important; }
+.stock-eq-node[data-enabled="false"] { stroke-dasharray: 3 2; }
 .stock-eq-node[data-enabled="false"], .stock-eq-node-group[data-enabled="false"] { opacity: .45; }
+.stock-eq-bands button[data-enabled="false"] { opacity: .55; }
+.stock-eq-enable[aria-pressed="true"] { border-color: var(--signal); color: var(--signal); }
 .stock-eq-bands { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0; }
 .stock-eq-bands button, .stock-eq-enable { min-height: 44px; padding: 6px 10px; flex-shrink: 0; }
 .stock-eq-bands button[aria-pressed="true"] { border-color: var(--signal); color: var(--signal); }

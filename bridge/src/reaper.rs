@@ -545,6 +545,31 @@ impl ReaperClient {
         )
         .map_err(|e| e.to_string())
     }
+    pub async fn eq_bands(&self, track: u32, fx: u32) -> Result<Vec<bool>, String> {
+        serde_json::from_value(
+            self.run_fx_command(&format!("eq_bands|{track}|{fx}"))
+                .await?["enabled"]
+                .clone(),
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub async fn set_eq_band(
+        &self,
+        track: u32,
+        fx: u32,
+        band: u32,
+        enabled: bool,
+    ) -> Result<bool, String> {
+        let json = self
+            .run_fx_command(&format!(
+                "set_eq_band|{track}|{fx}|{band}|{}",
+                u8::from(enabled)
+            ))
+            .await?;
+        json["enabled"]
+            .as_bool()
+            .ok_or_else(|| "Invalid EQ band response".into())
+    }
     pub async fn send_command(&self, commands: &str) -> Result<(), String> {
         self.run_raw(commands).await.map(|_| ())
     }

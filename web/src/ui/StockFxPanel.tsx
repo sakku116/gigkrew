@@ -135,23 +135,50 @@ export function StockFxContainer({ name, params, locked, onParamChange, request,
     </div>
     {openStatus && <p class="stock-fx-status" role="status">{openStatus}</p>}
     {custom && !raw ? custom === 'reaeq'
-      ? <ReaEqPanel params={params} locked={locked} onParamChange={onParamChange} fx={fx} />
+      ? <ReaEqPanel params={params} locked={locked} onParamChange={onParamChange} request={request} track={track} fx={fx} />
       : <StockFxPanel kind={custom} params={params} locked={locked} onParamChange={onParamChange} request={request} track={track} fx={fx} /> : children}
   </>;
 }
 
-function ReaEqPanel({ params, locked, onParamChange, fx }: {
-  params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void; fx: number;
+function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
+  params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void; request: RequestFn; track: number; fx: number;
 }) {
   const bands = parseReaEqBands(params);
   const [selected, setSelected] = useState(0);
+  const [bandStates, setBandStates] = useState<boolean[] | null>(null);
   const [preview, setPreview] = useState<{ index: number; hz: number; db: number } | null>(null);
   const drag = useRef<{ pointer: number; index: number; x: number; y: number; width: number; height: number; freq: number; gain: number; hz: number; db: number } | null>(null);
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands`);
+        const data = response.ok ? await response.json() as { enabled?: unknown } : null;
+        if (active && Array.isArray(data?.enabled)) {
+          setBandStates(data.enabled.map(Boolean));
+        }
+      } catch {
+        // Keep previous band states when helper is unavailable.
+      }
+    };
+    void poll();
+    const timer = setInterval(poll, 1500);
+    return () => { active = false; clearInterval(timer); };
+  }, [request, track, fx]);
+  const isBandOn = (item: EqBand, index: number) =>
+    bandStates && index < bandStates.length ? bandStates[index] : bandEnabled(item);
   const active = Math.min(selected, bands.length - 1);
-  const displayed = bands.map((band, index) => preview?.index === index ? {
-    ...band, freq: { ...band.freq, display: `${preview.hz} Hz` },
-    gain: band.gain && { ...band.gain, display: `${preview.db} dB` },
-  } : band);
+  const displayed = bands.map((band, index) => {
+    const on = isBandOn(band, index);
+    return {
+      ...band,
+      enabled: { index: -1, name: 'enabled', value: on ? 1 : 0, display: on ? '1' : '0' },
+      ...(preview?.index === index ? {
+        freq: { ...band.freq, display: `${preview.hz} Hz` },
+        gain: band.gain && { ...band.gain, display: `${preview.db} dB` },
+      } : {}),
+    };
+  });
   const graphW = 400;
   const graphH = 220;
   const zeroY = dbToY(0) * graphH;
@@ -186,7 +213,8 @@ function ReaEqPanel({ params, locked, onParamChange, fx }: {
         const cx = freqToX(bandFrequency(item)) * graphW;
         const cy = dbToY(bandGain(item)) * graphH;
         const isSelected = index === active;
-        return <g key={item.label} class="stock-eq-node-group" data-selected={isSelected} data-enabled={bandEnabled(item)}
+        const on = isBandOn(item, index);
+        return <g key={item.label} class="stock-eq-node-group" data-selected={isSelected} data-enabled={on}
           onPointerDown={event => {
             if (locked) return;
             const rect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
@@ -210,23 +238,34 @@ function ReaEqPanel({ params, locked, onParamChange, fx }: {
           }}
           onPointerUp={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}
           onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}>
-          <circle class="stock-eq-node" data-selected={isSelected} data-enabled={bandEnabled(item)} cx={cx} cy={cy} r={11} />
+          <circle class="stock-eq-node" data-selected={isSelected} data-enabled={on} cx={cx} cy={cy} r={11} />
           <text class="stock-eq-node-label" data-selected={isSelected} x={cx} y={cy + 3.5} text-anchor="middle">{index + 1}</text>
         </g>;
       })}
     </svg>
-    <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => <button type="button" key={item.label} aria-pressed={index === active} onClick={() => setSelected(index)}>
-      {index + 1}. {item.label} {item.freq.display} {bandEnabled(item) ? 'On' : 'Off'}
+    <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => <button type="button" key={item.label} aria-pressed={index === active} data-enabled={isBandOn(item, index)} onClick={() => setSelected(index)}>
+      {index + 1}. {item.label} {item.freq.display} {isBandOn(item, index) ? 'On' : 'Off'}
     </button>)}</div>
     <div class="inspector-param-list">{controls.map(([label, param]) => param && <div class="inspector-param-row" key={param.index}>
       <div class="inspector-param-head"><label htmlFor={`eq-param-${fx}-${param.index}`}>{label}</label><span class="inspector-param-val">{param.display}</span></div>
       <input id={`eq-param-${fx}-${param.index}`} type="range" class="inspector-slider" min={0} max={1} step={0.001} value={param.value} disabled={locked} aria-valuetext={param.display}
         onInput={event => onParamChange(param.index, event.currentTarget.valueAsNumber)} />
     </div>)}
-    {(band.enabled || band.bypass) && <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={bandEnabled(band)} onClick={() => {
-      if (band.enabled) onParamChange(band.enabled.index, bandEnabled(band) ? 0 : 1);
-      if (band.bypass) onParamChange(band.bypass.index, bandEnabled(band) ? 1 : 0);
-    }}>{bandEnabled(band) ? 'Band enabled' : 'Band bypassed'}</button>}
+    <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={isBandOn(band, active)} onClick={() => {
+      const next = !isBandOn(band, active);
+      setBandStates(prev => {
+        const copy = prev ? [...prev] : bands.map((item, i) => isBandOn(item, i));
+        copy[active] = next;
+        return copy;
+      });
+      if (band.enabled && band.enabled.index >= 0) onParamChange(band.enabled.index, next ? 1 : 0);
+      if (band.bypass) onParamChange(band.bypass.index, next ? 0 : 1);
+      void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      }).catch(() => {});
+    }}>{isBandOn(band, active) ? `Band ${active + 1} Enabled` : `Band ${active + 1} Bypassed`}</button>
     </div>
   </div>;
 }
