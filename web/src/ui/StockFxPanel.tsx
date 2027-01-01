@@ -140,12 +140,50 @@ export function StockFxContainer({ name, params, locked, onParamChange, request,
   </>;
 }
 
+const REAEQ_TYPES: readonly { code: number; label: string; short: string }[] = [
+  { code: 0, label: 'Low Shelf', short: 'LS' },
+  { code: 1, label: 'High Shelf', short: 'HS' },
+  { code: 8, label: 'Band', short: 'B' },
+  { code: 3, label: 'Low Pass', short: 'LP' },
+  { code: 4, label: 'High Pass', short: 'HP' },
+  { code: 6, label: 'Notch', short: 'N' },
+  { code: 7, label: 'Band Pass', short: 'BP' },
+  { code: 5, label: 'All Pass', short: 'AP' },
+  { code: 9, label: 'Band (alt)', short: 'A' },
+  { code: 2, label: 'Band (alt 2)', short: 'A2' },
+  { code: 10, label: 'Parallel BP', short: 'PBP' },
+];
+
+export function formatShortBandType(label: string, typeCode?: number | null): string {
+  if (typeof typeCode === 'number') {
+    const found = REAEQ_TYPES.find(t => t.code === typeCode);
+    if (found) return found.short;
+  }
+  const lower = label.toLowerCase();
+  if (lower.includes('low shelf')) return 'LS';
+  if (lower.includes('high shelf')) return 'HS';
+  if (lower.includes('high pass')) return 'HP';
+  if (lower.includes('low pass')) return 'LP';
+  if (lower.includes('band pass')) return 'BP';
+  if (lower.includes('all pass')) return 'AP';
+  if (lower.includes('notch')) return 'N';
+  if (lower.includes('alt 2')) return 'A2';
+  if (lower.includes('alt')) return 'A';
+  return 'B';
+}
+
+export function formatShortFreq(freqDisplay: string, hzFallback: number): string {
+  const hz = parseFrequency(freqDisplay) ?? hzFallback;
+  return hz >= 1000 ? `${(hz / 1000).toFixed(1)}k` : `${Math.round(hz)}`;
+}
+
 function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
   params: ReaperFxParam[]; locked: boolean; onParamChange(index: number, value: number): void; request: RequestFn; track: number; fx: number;
 }) {
   const bands = parseReaEqBands(params);
   const [selected, setSelected] = useState(0);
   const [bandStates, setBandStates] = useState<boolean[] | null>(null);
+  const [bandTypes, setBandTypes] = useState<(number | null)[] | null>(null);
   const [preview, setPreview] = useState<{ index: number; hz: number; db: number } | null>(null);
   const drag = useRef<{ pointer: number; index: number; x: number; y: number; width: number; height: number; freq: number; gain: number; hz: number; db: number } | null>(null);
   useEffect(() => {
@@ -153,9 +191,12 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
     const poll = async () => {
       try {
         const response = await request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands`);
-        const data = response.ok ? await response.json() as { enabled?: unknown } : null;
+        const data = response.ok ? await response.json() as { enabled?: unknown; types?: unknown } : null;
         if (active && Array.isArray(data?.enabled)) {
           setBandStates(data.enabled.map(Boolean));
+        }
+        if (active && Array.isArray(data?.types)) {
+          setBandTypes(data.types.map(v => (typeof v === 'number' && Number.isFinite(v) ? v : null)));
         }
       } catch {
         // Keep previous band states when helper is unavailable.
@@ -167,12 +208,19 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
   }, [request, track, fx]);
   const isBandOn = (item: EqBand, index: number) =>
     bandStates && index < bandStates.length ? bandStates[index] : bandEnabled(item);
+  const bandTypeCode = (index: number) =>
+    bandTypes && index < bandTypes.length ? bandTypes[index] : null;
+  const bandTypeLabel = (item: EqBand, index: number) => {
+    const code = bandTypeCode(index);
+    return code === null ? item.label : (REAEQ_TYPES.find(t => t.code === code)?.label ?? item.label);
+  };
   const active = Math.min(selected, bands.length - 1);
   const displayed = bands.map((band, index) => {
     const on = isBandOn(band, index);
     return {
       ...band,
       enabled: { index: -1, name: 'enabled', value: on ? 1 : 0, display: on ? '1' : '0' },
+      type: { index: -1, name: 'type', value: 0, display: bandTypeLabel(band, index) },
       ...(preview?.index === index ? {
         freq: { ...band.freq, display: `${preview.hz} Hz` },
         gain: band.gain && { ...band.gain, display: `${preview.db} dB` },
@@ -189,7 +237,7 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
   const path = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
   const fillPath = `${path} L${graphW},${zeroY.toFixed(1)} L0,${zeroY.toFixed(1)} Z`;
   const band = bands[active];
-  const controls = [['Freq', band.freq], ['Gain', band.gain], ['BW', band.bw], ['Type', band.type]] as const;
+  const controls = [['Freq', band.freq], ['Gain', band.gain], ['BW', band.bw]] as const;
   return <div class="stock-eq">
     <svg class="stock-eq-graph" viewBox="-28 -14 446 254" role="img" aria-label="Approximate equalizer response, use sliders for precise control">
       {[50, 100, 200, 500, 1000, 2000, 5000, 10000].map(hz => {
@@ -243,29 +291,58 @@ function ReaEqPanel({ params, locked, onParamChange, request, track, fx }: {
         </g>;
       })}
     </svg>
-    <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => <button type="button" key={item.label} aria-pressed={index === active} data-enabled={isBandOn(item, index)} onClick={() => setSelected(index)}>
-      {index + 1}. {item.label} {item.freq.display} {isBandOn(item, index) ? 'On' : 'Off'}
-    </button>)}</div>
+    <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => {
+      const on = isBandOn(item, index);
+      const shortType = formatShortBandType(item.label, bandTypeCode(index));
+      const shortFreq = formatShortFreq(item.freq.display, bandFrequency(item));
+      return <button type="button" key={item.label} aria-pressed={index === active} data-enabled={on}
+        title={`${index + 1}. ${bandTypeLabel(item, index)} ${item.freq.display} (${on ? 'On' : 'Off'})`}
+        onClick={() => setSelected(index)}>
+        <span class="stock-eq-chip-num">{index + 1}</span>
+        <span class="stock-eq-chip-type">{shortType}</span>
+        <span class="stock-eq-chip-freq">{shortFreq}</span>
+      </button>;
+    })}</div>
+    <div class="stock-eq-band-bar">
+      <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={isBandOn(band, active)} onClick={() => {
+        const next = !isBandOn(band, active);
+        setBandStates(prev => {
+          const copy = prev ? [...prev] : bands.map((item, i) => isBandOn(item, i));
+          copy[active] = next;
+          return copy;
+        });
+        if (band.enabled && band.enabled.index >= 0) onParamChange(band.enabled.index, next ? 1 : 0);
+        if (band.bypass) onParamChange(band.bypass.index, next ? 0 : 1);
+        void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        }).catch(() => {});
+      }}>{isBandOn(band, active) ? `Band ${active + 1} On` : `Band ${active + 1} Off`}</button>
+      <select class="routing-select stock-eq-type-select" aria-label={`Band ${active + 1} filter type`} disabled={locked}
+        value={bandTypeCode(active) ?? ''}
+        onChange={event => {
+          const nextType = Number(event.currentTarget.value);
+          if (!Number.isFinite(nextType)) return;
+          setBandTypes(prev => {
+            const copy = prev ? [...prev] : bands.map((_, i) => bandTypeCode(i));
+            copy[active] = nextType;
+            return copy;
+          });
+          void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ band_type: nextType }),
+          }).catch(() => {});
+        }}>
+        {REAEQ_TYPES.map(t => <option key={t.code} value={t.code}>{t.label}</option>)}
+      </select>
+    </div>
     <div class="inspector-param-list">{controls.map(([label, param]) => param && <div class="inspector-param-row" key={param.index}>
       <div class="inspector-param-head"><label htmlFor={`eq-param-${fx}-${param.index}`}>{label}</label><span class="inspector-param-val">{param.display}</span></div>
       <input id={`eq-param-${fx}-${param.index}`} type="range" class="inspector-slider" min={0} max={1} step={0.001} value={param.value} disabled={locked} aria-valuetext={param.display}
         onInput={event => onParamChange(param.index, event.currentTarget.valueAsNumber)} />
     </div>)}
-    <button type="button" class="stock-eq-enable" disabled={locked} aria-pressed={isBandOn(band, active)} onClick={() => {
-      const next = !isBandOn(band, active);
-      setBandStates(prev => {
-        const copy = prev ? [...prev] : bands.map((item, i) => isBandOn(item, i));
-        copy[active] = next;
-        return copy;
-      });
-      if (band.enabled && band.enabled.index >= 0) onParamChange(band.enabled.index, next ? 1 : 0);
-      if (band.bypass) onParamChange(band.bypass.index, next ? 0 : 1);
-      void request(`/api/reaper/tracks/${track}/fx/${fx}/eq-bands/${active}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
-      }).catch(() => {});
-    }}>{isBandOn(band, active) ? `Band ${active + 1} Enabled` : `Band ${active + 1} Bypassed`}</button>
     </div>
   </div>;
 }

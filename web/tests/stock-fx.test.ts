@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyStockFx, stockFxLayout, mapStockParams, parseReaEqBands, parseFrequency, parseDb, freqToX, xToFreq, dbToY, yToDb, eqResponse } from '../src/ui/StockFxPanel';
+import { classifyStockFx, stockFxLayout, mapStockParams, parseReaEqBands, parseFrequency, parseDb, formatShortBandType, formatShortFreq, freqToX, xToFreq, dbToY, yToDb, eqResponse } from '../src/ui/StockFxPanel';
 import type { ReaperFxParam } from '../src/protocol';
 
 const param = (index: number, name: string): ReaperFxParam => ({ index, name, value: 0.5, display: '0' });
@@ -71,6 +71,16 @@ describe('stock FX', () => {
     expect(mapped.map(([name, value]) => [name, value.index])).toEqual([
       ['Threshold', 0], ['Ratio', 2], ['Auto Make-up', 1],
     ]);
+  });
+
+  it('formats compact EQ chip labels', () => {
+    expect(formatShortBandType('Low Shelf', 0)).toBe('LS');
+    expect(formatShortBandType('High Shelf 4', 1)).toBe('HS');
+    expect(formatShortBandType('Band 2', 8)).toBe('B');
+    expect(formatShortBandType('High Pass 5', 4)).toBe('HP');
+    expect(formatShortBandType('Low Pass 6', null)).toBe('LP');
+    expect(formatShortFreq('137.5', 100)).toBe('138');
+    expect(formatShortFreq('4935.4', 1000)).toBe('4.9k');
   });
 
   it('maps reverb controls', () => {

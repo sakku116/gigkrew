@@ -120,7 +120,7 @@ local function execute(command)
   if cmd == 'list_hw_outputs' and #args == 1 then return list_hw_outputs() end
   local counts = { list_fx = 2, list_params = 3, set_param = 5, set_bypass = 4,
     list_routing = 2, set_master_send = 3, add_send = 4, add_hw_output = 5,
-    set_send = 6, remove_send = 4, open_fx = 3, fx_gr = 3, eq_bands = 3, set_eq_band = 5 }
+    set_send = 6, remove_send = 4, open_fx = 3, fx_gr = 3, eq_bands = 3, set_eq_band = 5, set_eq_type = 5 }
   if counts[cmd] ~= #args then return fail('Unknown or malformed command') end
   local function index(n)
     local s = args[n]
@@ -198,13 +198,16 @@ local function execute(command)
     return '{"ok":true,"gr_db":' .. (gr and math.abs(gr) < math.huge and string.format('%.9g', gr) or 'null') .. '}'
   end
   if cmd == 'eq_bands' then
-    local items = {}
+    local enabled, types = {}, {}
     for i = 0, 31 do
       local ok, value = reaper.TrackFX_GetNamedConfigParm(track, fx, 'BANDENABLED' .. i)
       if not ok then break end
-      items[#items + 1] = value == '1' and 'true' or 'false'
+      enabled[#enabled + 1] = value == '1' and 'true' or 'false'
+      local tok, tval = reaper.TrackFX_GetNamedConfigParm(track, fx, 'BANDTYPE' .. i)
+      local tnum = tok and tonumber(tval)
+      types[#types + 1] = (tnum and tnum >= 0 and tnum <= 10) and tostring(math.floor(tnum)) or 'null'
     end
-    return '{"ok":true,"enabled":[' .. table.concat(items, ',') .. ']}'
+    return '{"ok":true,"enabled":[' .. table.concat(enabled, ',') .. '],"types":[' .. table.concat(types, ',') .. ']}'
   end
   if cmd == 'set_eq_band' then
     local band, enabled = index(4), index(5)
@@ -212,6 +215,13 @@ local function execute(command)
     local ok = reaper.TrackFX_SetNamedConfigParm(track, fx, 'BANDENABLED' .. band, tostring(enabled))
     if not ok then return fail('REAPER could not update EQ band') end
     return '{"ok":true,"enabled":' .. (enabled == 1 and 'true' or 'false') .. '}'
+  end
+  if cmd == 'set_eq_type' then
+    local band, band_type = index(4), index(5)
+    if not band or band > 31 or not band_type or band_type > 10 then return fail('Invalid band type') end
+    local ok = reaper.TrackFX_SetNamedConfigParm(track, fx, 'BANDTYPE' .. band, tostring(band_type))
+    if not ok then return fail('REAPER could not update EQ band type') end
+    return '{"ok":true,"band_type":' .. tostring(band_type) .. '}'
   end
   local param_count = reaper.TrackFX_GetNumParams(track, fx)
   if args[1] == 'list_params' then

@@ -545,13 +545,14 @@ impl ReaperClient {
         )
         .map_err(|e| e.to_string())
     }
-    pub async fn eq_bands(&self, track: u32, fx: u32) -> Result<Vec<bool>, String> {
-        serde_json::from_value(
-            self.run_fx_command(&format!("eq_bands|{track}|{fx}"))
-                .await?["enabled"]
-                .clone(),
-        )
-        .map_err(|e| e.to_string())
+    pub async fn eq_bands(&self, track: u32, fx: u32) -> Result<serde_json::Value, String> {
+        let json = self
+            .run_fx_command(&format!("eq_bands|{track}|{fx}"))
+            .await?;
+        Ok(serde_json::json!({
+            "enabled": json["enabled"].clone(),
+            "types": json["types"].clone(),
+        }))
     }
     pub async fn set_eq_band(
         &self,
@@ -569,6 +570,21 @@ impl ReaperClient {
         json["enabled"]
             .as_bool()
             .ok_or_else(|| "Invalid EQ band response".into())
+    }
+    pub async fn set_eq_type(
+        &self,
+        track: u32,
+        fx: u32,
+        band: u32,
+        band_type: u32,
+    ) -> Result<u32, String> {
+        let json = self
+            .run_fx_command(&format!("set_eq_type|{track}|{fx}|{band}|{band_type}"))
+            .await?;
+        json["band_type"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| "Invalid EQ band type response".into())
     }
     pub async fn send_command(&self, commands: &str) -> Result<(), String> {
         self.run_raw(commands).await.map(|_| ())

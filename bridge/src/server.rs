@@ -1247,26 +1247,48 @@ async fn reaper_eq_bands(
     Path((track, fx)): Path<(u32, u32)>,
 ) -> Result<Json<serde_json::Value>, FxError> {
     let client = fx_client(&state)?;
-    let result = client
-        .eq_bands(track, fx)
-        .await
-        .map(|enabled| serde_json::json!({ "enabled": enabled }));
-    fx_result(&state, result)
+    fx_result(&state, client.eq_bands(track, fx).await)
+}
+#[derive(serde::Deserialize)]
+struct SetEqBand {
+    enabled: Option<bool>,
+    band_type: Option<u32>,
 }
 async fn reaper_set_eq_band(
     State(state): State<Arc<BridgeState>>,
     Path((track, fx, band)): Path<(u32, u32, u32)>,
-    Json(request): Json<SetFxBypass>,
+    Json(request): Json<SetEqBand>,
 ) -> Result<Json<serde_json::Value>, FxError> {
     if band > 31 {
         return Err(fx_error(StatusCode::BAD_REQUEST, "Invalid band index"));
     }
     let client = fx_client(&state)?;
-    let result = client
-        .set_eq_band(track, fx, band, request.enabled)
-        .await
-        .map(|enabled| serde_json::json!({ "enabled": enabled }));
-    fx_result(&state, result)
+    let mut out = serde_json::Map::new();
+    if let Some(enabled) = request.enabled {
+        let value = client
+            .set_eq_band(track, fx, band, enabled)
+            .await
+            .map_err(|e| fx_error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
+        out.insert("enabled".into(), serde_json::json!(value));
+    }
+    if let Some(band_type) = request.band_type {
+        if band_type > 10 {
+            return Err(fx_error(StatusCode::BAD_REQUEST, "Invalid band type"));
+        }
+        let value = client
+            .set_eq_type(track, fx, band, band_type)
+            .await
+            .map_err(|e| fx_error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
+        out.insert("band_type".into(), serde_json::json!(value));
+    }
+    if out.is_empty() {
+        return Err(fx_error(
+            StatusCode::BAD_REQUEST,
+            "Provide enabled or band_type",
+        ));
+    }
+    state.reaper_poll.notify_one();
+    Ok(Json(serde_json::Value::Object(out)))
 }
 
 async fn reaper_hw_outputs(
