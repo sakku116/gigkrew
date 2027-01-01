@@ -1,14 +1,25 @@
-# GigKrew
+<h1 align="center">GigKrew</h1>
 
-Mobile REAPER remote and live mixing companion for bands.
+<p align="center">
+  Mobile REAPER remote and live mixing companion for bands.<br />
+  Adjust tracks, sends, and FX from your phone over local Wi-Fi. No cloud account or app install required.
+</p>
 
-Walk into the room during soundcheck, adjust your own tracks, folders, sends, and plugins from your phone over local Wi-Fi, and tuck the launcher into the system tray. No internet connection, no cloud account, and no app store install required.
+<p align="center">
+  <a href="https://github.com/sakku116/gigkrew/releases/latest"><img src="https://img.shields.io/github/v/release/sakku116/gigkrew?label=latest&amp;color=a3c94b" alt="Latest release" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%2F%20macOS%20%2F%20Linux-blue" alt="Windows x86_64, macOS Apple Silicon, and Linux x86_64" />
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Preact-lightgrey" alt="Built with Rust and Preact" />
+</p>
 
-Latest release: [GigKrew v0.2.0](https://github.com/sakku116/gigkrew/releases/tag/v0.2.0) (Windows `x86_64`, macOS Apple Silicon, Linux `x86_64`).
+<p align="center">
+  <a href="https://github.com/sakku116/gigkrew/releases/latest"><strong>Download the latest release</strong></a>
+</p>
 
-## Screenshots
+---
 
 ![GigKrew desktop mixer with color-coded track folders, vertical faders, and active meters during REAPER playback](docs/images/desktop-mixer.png)
+
+---
 
 ## Why bands use GigKrew
 
