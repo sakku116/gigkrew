@@ -12,12 +12,12 @@ describe('stock FX', () => {
     expect(classifyStockFx('Other FX')).toBeNull();
   });
 
-  it('parses numbered and named EQ bands with optional controls', () => {
-    const labels = ['Low Shelf', 'Band 2', 'Band12', 'High Shelf', 'High Pass', 'Low Pass', 'Notch', 'Band Pass', 'All Pass'];
+  it('parses numbered and named EQ bands including numbered shelf and pass bands', () => {
+    const labels = ['Low Shelf', 'Band 2', 'Band12', 'High Shelf 4', 'High Pass 5', 'Low Pass 6', 'Notch 7', 'Band Pass 8', 'All Pass 9', 'Alt 2 10'];
     const params = labels.flatMap((label, index) => [param(index * 3, `Freq-${label}`), param(index * 3 + 1, `Gain-${label}`), param(index * 3 + 2, `BW-${label}`)]);
     params.push(param(30, 'Enabled-Band 2'), param(31, 'Bypass-Band 2'), param(32, 'Type-Band 2'));
     const bands = parseReaEqBands(params);
-    expect(bands.map(band => band.label)).toEqual(['Low Shelf', 'Band 2', 'Band 12', 'High Shelf', 'High Pass', 'Low Pass', 'Notch', 'Band Pass', 'All Pass']);
+    expect(bands.map(band => band.label)).toEqual(['Low Shelf', 'Band 2', 'Band 12', 'High Shelf 4', 'High Pass 5', 'Low Pass 6', 'Notch 7', 'Band Pass 8', 'All Pass 9', 'Alt 2 10']);
     expect(bands[1].enabled?.index).toBe(30);
     expect(bands[1].bypass?.index).toBe(31);
     expect(bands[1].type?.index).toBe(32);

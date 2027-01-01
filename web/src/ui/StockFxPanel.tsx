@@ -18,9 +18,10 @@ type EqField = 'freq' | 'gain' | 'bw' | 'enabled' | 'bypass' | 'type';
 export function parseReaEqBands(params: readonly ReaperFxParam[]): EqBand[] {
   const groups = new Map<string, Partial<EqBand>>();
   for (const param of params) {
-    const match = /^(freq(?:uency)?|gain|bw|bandwidth|enabled?|bypass|type)\s*[-:]\s*(band\s*\d+|low\s+shelf|high\s+shelf|high\s+pass|low\s+pass|band\s+pass|all\s+pass|notch)$/i.exec(param.name.trim());
+    const match = /^(freq(?:uency)?|gain|bw|bandwidth|enabled?|bypass|type)\s*[-:]\s*(band|low\s+shelf|high\s+shelf|high\s+pass|low\s+pass|band\s+pass|all\s+pass|notch|alt(?:\s+2)?)(?:\s*(\d+))?$/i.exec(param.name.trim());
     if (!match) continue;
-    const label = match[2].replace(/^band\s*(\d+)$/i, 'Band $1').replace(/\s+/g, ' ');
+    const base = match[2].replace(/\s+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const label = match[3] ? `${base} ${match[3]}` : base;
     const key = label.toLowerCase();
     const field = match[1].toLowerCase();
     const property: EqField = field.startsWith('freq') ? 'freq' : field === 'bandwidth' ? 'bw' : field === 'enable' ? 'enabled' : field as EqField;
@@ -58,7 +59,7 @@ function bandFrequency(band: EqBand): number {
 }
 function bandGain(band: EqBand): number {
   if (!band.gain) return 0;
-  return parseDb(band.gain.display) ?? (band.gain.value < 0.25 ? -18 + 72 * band.gain.value : 24 * (band.gain.value - 0.25));
+  return parseDb(band.gain.display) ?? (band.gain.value - 0.5) * 36;
 }
 function bandEnabled(band: EqBand): boolean {
   return (!band.enabled || band.enabled.value >= 0.5) && (!band.bypass || band.bypass.value < 0.5);
@@ -151,42 +152,68 @@ function ReaEqPanel({ params, locked, onParamChange, fx }: {
     ...band, freq: { ...band.freq, display: `${preview.hz} Hz` },
     gain: band.gain && { ...band.gain, display: `${preview.db} dB` },
   } : band);
-  const path = Array.from({ length: 121 }, (_, i) => {
-    const x = i / 120;
-    return `${i ? 'L' : 'M'}${(x * 400).toFixed(1)},${(dbToY(eqResponse(displayed, xToFreq(x))) * 180).toFixed(1)}`;
-  }).join(' ');
+  const graphW = 400;
+  const graphH = 220;
+  const zeroY = dbToY(0) * graphH;
+  const points = Array.from({ length: 161 }, (_, i) => {
+    const x = i / 160;
+    return [x * graphW, dbToY(eqResponse(displayed, xToFreq(x))) * graphH] as const;
+  });
+  const path = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const fillPath = `${path} L${graphW},${zeroY.toFixed(1)} L0,${zeroY.toFixed(1)} Z`;
   const band = bands[active];
   const controls = [['Freq', band.freq], ['Gain', band.gain], ['BW', band.bw], ['Type', band.type]] as const;
   return <div class="stock-eq">
-    <svg class="stock-eq-graph" viewBox="-12 -12 424 204" role="img" aria-label="Approximate equalizer response, use sliders for precise control">
-      {[100, 1000, 10000].map(hz => <g key={hz}><line x1={freqToX(hz) * 400} x2={freqToX(hz) * 400} y1={0} y2={180} /><text x={freqToX(hz) * 400 + 3} y={12}>{hz >= 1000 ? `${hz / 1000}k` : hz}</text></g>)}
-      {[-12, 0, 12].map(db => <g key={db}><line x1={0} x2={400} y1={dbToY(db) * 180} y2={dbToY(db) * 180} /><text x={3} y={dbToY(db) * 180 - 3}>{db} dB</text></g>)}
+    <svg class="stock-eq-graph" viewBox="-28 -14 446 254" role="img" aria-label="Approximate equalizer response, use sliders for precise control">
+      {[50, 100, 200, 500, 1000, 2000, 5000, 10000].map(hz => {
+        const major = hz === 100 || hz === 1000 || hz === 10000;
+        const x = freqToX(hz) * graphW;
+        return <g key={hz}>
+          <line class={major ? 'stock-eq-grid-major' : 'stock-eq-grid-minor'} x1={x} x2={x} y1={0} y2={graphH} />
+          <text x={x} y={graphH + 14} text-anchor="middle">{hz >= 1000 ? `${hz / 1000}k` : hz}</text>
+        </g>;
+      })}
+      {[-12, -6, 0, 6, 12].map(db => {
+        const y = dbToY(db) * graphH;
+        return <g key={db}>
+          <line class={db === 0 ? 'stock-eq-grid-zero' : 'stock-eq-grid-minor'} x1={0} x2={graphW} y1={y} y2={y} />
+          <text x={-5} y={y + 3} text-anchor="end">{db > 0 ? `+${db}` : db}</text>
+        </g>;
+      })}
+      <path class="stock-eq-fill" d={fillPath} />
       <path class="stock-eq-curve" d={path} />
-      {displayed.map((item, index) => <circle key={item.label} class="stock-eq-node" data-selected={index === active} data-enabled={bandEnabled(item)}
-        cx={freqToX(bandFrequency(item)) * 400} cy={dbToY(bandGain(item)) * 180} r={9}
-        onPointerDown={event => {
-          if (locked) return;
-          const rect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
-          if (!rect || !rect.width || !rect.height) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setSelected(index);
-          drag.current = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, width: rect.width * 400 / 424, height: rect.height * 180 / 204,
-            freq: item.freq.value, gain: item.gain?.value ?? 0, hz: bandFrequency(item), db: clamp(bandGain(item), -18, 18) };
-        }}
-        onPointerMove={event => {
-          const start = drag.current;
-          if (!start || start.pointer !== event.pointerId || locked) return;
-          const dx = (event.clientX - start.x) / start.width;
-          const dy = (event.clientY - start.y) / start.height;
-          const current = bands[start.index];
-          if (!current) return;
-          onParamChange(current.freq.index, clamp(start.freq + dx * Math.log(1000) / Math.log(1200), 0, 1));
-          if (current.gain) onParamChange(current.gain.index, clamp(start.gain - dy, 0, 1));
-          setPreview({ index: start.index, hz: xToFreq(freqToX(start.hz) + dx), db: clamp(start.db - dy * 36, -18, 18) });
-        }}
-        onPointerUp={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}
-        onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }} />)}
+      {displayed.map((item, index) => {
+        const cx = freqToX(bandFrequency(item)) * graphW;
+        const cy = dbToY(bandGain(item)) * graphH;
+        const isSelected = index === active;
+        return <g key={item.label} class="stock-eq-node-group" data-selected={isSelected} data-enabled={bandEnabled(item)}
+          onPointerDown={event => {
+            if (locked) return;
+            const rect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+            if (!rect || !rect.width || !rect.height) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setSelected(index);
+            drag.current = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, width: rect.width * graphW / 446, height: rect.height * graphH / 254,
+              freq: item.freq.value, gain: item.gain?.value ?? 0, hz: bandFrequency(item), db: clamp(bandGain(item), -18, 18) };
+          }}
+          onPointerMove={event => {
+            const start = drag.current;
+            if (!start || start.pointer !== event.pointerId || locked) return;
+            const dx = (event.clientX - start.x) / start.width;
+            const dy = (event.clientY - start.y) / start.height;
+            const current = bands[start.index];
+            if (!current) return;
+            onParamChange(current.freq.index, clamp(start.freq + dx * Math.log(1000) / Math.log(1200), 0, 1));
+            if (current.gain) onParamChange(current.gain.index, clamp(start.gain - dy, 0, 1));
+            setPreview({ index: start.index, hz: xToFreq(freqToX(start.hz) + dx), db: clamp(start.db - dy * 36, -18, 18) });
+          }}
+          onPointerUp={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}
+          onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setPreview(null); } }}>
+          <circle class="stock-eq-node" data-selected={isSelected} data-enabled={bandEnabled(item)} cx={cx} cy={cy} r={11} />
+          <text class="stock-eq-node-label" data-selected={isSelected} x={cx} y={cy + 3.5} text-anchor="middle">{index + 1}</text>
+        </g>;
+      })}
     </svg>
     <div class="stock-eq-bands" aria-label="EQ bands">{bands.map((item, index) => <button type="button" key={item.label} aria-pressed={index === active} onClick={() => setSelected(index)}>
       {index + 1}. {item.label} {item.freq.display} {bandEnabled(item) ? 'On' : 'Off'}
