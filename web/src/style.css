@@ -1977,6 +1977,7 @@ h1 {
   width: auto;
   min-width: 78px;
   max-width: 176px;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: min-content min-content minmax(120px, 1fr);
   gap: 5px;
   padding: 5px;
