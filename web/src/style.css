@@ -2455,3 +2455,46 @@ h1 {
   padding: 0;
   font: 700 18px/1 var(--sans);
 }
+
+.param-tree { gap: 6px; }
+.param-group {
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--bay);
+  overflow: hidden;
+}
+.param-group-head {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--panel) 80%, #1d2830);
+  color: var(--ink);
+  text-align: left;
+  font: 600 12px var(--sans);
+}
+.param-group-chevron { color: var(--quiet); font-size: 11px; }
+.param-group-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.param-group-count {
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bay);
+  color: var(--quiet);
+  font: 600 10px var(--mono);
+  text-align: center;
+}
+.param-group-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--edge);
+}
+.param-group-body .param-group {
+  background: color-mix(in srgb, var(--bay) 90%, #0d1216);
+}

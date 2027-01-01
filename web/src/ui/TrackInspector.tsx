@@ -9,6 +9,7 @@ import type {
   ReaperTrackSnapshot,
   RigCommand,
 } from '../protocol';
+import { FxParamTree } from './FxParamTree';
 import { HoldButton } from './HoldButton';
 import { ReaperPan } from './ReaperDeck';
 import { RoutingPanel } from './RoutingPanel';
@@ -481,29 +482,13 @@ export function TrackInspector({
                               {params.length === 0 ? 'No editable parameters reported.' : 'No parameters match filter.'}
                             </p>
                           ) : (
-                            <div class="inspector-param-list">
-                              {filteredParams.map(param => (
-                                <div key={param.index} class="inspector-param-row">
-                                  <div class="inspector-param-head">
-                                    <label htmlFor={`fx-param-${fx.index}-${param.index}`}>{param.name}</label>
-                                    <span class="inspector-param-val">{param.display}</span>
-                                  </div>
-                                  <input
-                                    id={`fx-param-${fx.index}-${param.index}`}
-                                    type="range"
-                                    class="inspector-slider"
-                                    min={0}
-                                    max={1}
-                                    step={0.001}
-                                    value={param.value}
-                                    disabled={locked}
-                                    aria-label={param.name}
-                                    aria-valuetext={param.display}
-                                    onInput={event => updateParam(fx.index, param.index, event.currentTarget.valueAsNumber)}
-                                  />
-                                </div>
-                              ))}
-                            </div>
+                            <FxParamTree
+                              fxIndex={fx.index}
+                              params={filteredParams}
+                              query={paramFilter}
+                              locked={locked}
+                              onChange={(index, value) => updateParam(fx.index, index, value)}
+                            />
                           )}
                           </StockFxContainer>
                         </div>
