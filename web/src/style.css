@@ -2295,6 +2295,41 @@ h1 {
 .meter.reaper-meter-h .meter-segment:nth-child(n+7)[data-lit='true'] { background: #f0c44d; }
 .meter.reaper-meter-h .meter-segment:nth-child(n+10)[data-lit='true'] { background: #f5684c; }
 
+.reaper-icon-row,
+.reaper-master-actions.reaper-icon-row,
+.strip-buttons.reaper-icon-row {
+  display: grid;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.reaper-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+}
+.reaper-icon-btn .reaper-send-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+}
+.reaper-sends-btn[data-has-sends='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 /* Quick Track Actions inside TrackInspector (Phone Landscape) */
 .inspector-quick {
   display: grid;

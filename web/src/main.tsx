@@ -34,6 +34,11 @@ function Surface() {
   const [markersOpen, setMarkersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [inspectedTrack, setInspectedTrack] = useState<number | null>(null);
+  const [inspectedTab, setInspectedTab] = useState<'fx' | 'sends'>('fx');
+  const openInspector = (track: number, tab: 'fx' | 'sends' = 'fx') => {
+    setInspectedTab(tab);
+    setInspectedTrack(track);
+  };
   const [locked, setLocked] = useState(false);
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -167,6 +172,7 @@ function Surface() {
       )}
       {inspectedInfo && reaperSnapshot && state.status !== 'auth_required' && (
         <TrackInspector
+          key={`${inspectedInfo.track}-${inspectedTab}`}
           track={inspectedInfo.track}
           name={inspectedInfo.name}
           color={inspectedInfo.color}
@@ -179,6 +185,7 @@ function Surface() {
           trackState={inspectedInfo.trackState}
           masterState={inspectedInfo.masterState}
           showQuickControls={layout === 'phone-landscape'}
+          initialTab={inspectedTab}
           send={send}
           request={request}
           close={() => setInspectedTrack(null)}
@@ -249,7 +256,7 @@ function Surface() {
           locked={locked}
           layout={layout}
           send={send}
-          openInspector={setInspectedTrack}
+          openInspector={openInspector}
         />
       ) : panelOpen && snapshot && detailMode
         ? <DetailOverlay key={detailMode} mode={detailMode} snapshot={snapshot} disabled={disabled || locked} send={send} />

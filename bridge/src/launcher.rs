@@ -320,6 +320,20 @@ struct TrayDeps {
     commands: async_mpsc::UnboundedSender<Command>,
     status: Arc<Mutex<ServerStatus>>,
     quitting: Arc<AtomicBool>,
+    #[cfg(target_os = "windows")]
+    window: Option<isize>,
+}
+
+#[cfg(target_os = "windows")]
+fn restore_window(window: Option<isize>) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ShowWindowAsync(hwnd: isize, command: i32) -> i32;
+    }
+    if let Some(window) = window {
+        // Hidden Windows windows do not receive the redraw that processes egui viewport commands.
+        unsafe { ShowWindowAsync(window, 9) };
+    }
 }
 
 fn trigger_quit(
@@ -362,8 +376,12 @@ fn tray(
     let quit_id = quit.id().clone();
     let wake = ctx.clone();
     let menu_sender = sender.clone();
+    #[cfg(target_os = "windows")]
+    let window = deps.window;
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if event.id == show_id {
+            #[cfg(target_os = "windows")]
+            restore_window(window);
             let _ = menu_sender.send(TrayAction::Show);
             trigger_show(&wake);
         } else if event.id == browser_id {
@@ -386,6 +404,8 @@ fn tray(
                 ..
             }
         ) {
+            #[cfg(target_os = "windows")]
+            restore_window(window);
             let _ = sender.send(TrayAction::Show);
             trigger_show(&wake);
         }
@@ -407,6 +427,10 @@ fn create_tray(
     sender: mpsc::Sender<TrayAction>,
     deps: TrayDeps,
 ) -> Result<TrayHandle, String> {
+    #[cfg(target_os = "windows")]
+    if deps.window.is_none() {
+        return Err("Could not get launcher window handle".into());
+    }
     tray(ctx, sender, deps).map_err(|e| e.to_string())
 }
 
@@ -601,7 +625,19 @@ impl Launcher {
             diagnostics.reaper_detected && !diagnostics.reaper_fx_helper_installed;
         let (tray_tx, tray_events) = mpsc::channel();
         let quitting = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "windows")]
+        let window = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+        };
         let tray_deps = TrayDeps {
+            #[cfg(target_os = "windows")]
+            window,
             local_url: local_url.clone(),
             commands: commands.clone(),
             status: status.clone(),

@@ -348,15 +348,23 @@ describe('ReaperDeck UI', () => {
     (panResetBtn!.props.onClick as () => void)();
     expect(sent).toContainEqual({ type: 'reaper', action: { type: 'set_pan', track: 3, pan: 0, touch_end: true } });
 
-    // Tap FX button on track 2 and Master (0).
+    // Tap FX and Sends buttons on track 2 and Master (0).
     const fxTrack2 = nodes(tree).find(
-      n => n.type === 'button' && n.props['aria-label'] === 'Open FX and Sends for Drums Bus',
+      n => n.type === 'button' && n.props['aria-label'] === 'Open FX for Drums Bus',
+    );
+    const sendsTrack2 = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Open Sends for Drums Bus',
     );
     const fxMaster = nodes(tree).find(
       n => n.type === 'button' && n.props['aria-label'] === 'Open FX inspector for Master',
     );
+    const sendsMaster = nodes(tree).find(
+      n => n.type === 'button' && n.props['aria-label'] === 'Open Hardware Outputs for Master',
+    );
     expect(fxTrack2).toBeDefined();
+    expect(sendsTrack2).toBeDefined();
     expect(fxMaster).toBeDefined();
+    expect(sendsMaster).toBeDefined();
     (fxTrack2!.props.onClick as () => void)();
     (fxMaster!.props.onClick as () => void)();
     expect(opened).toEqual([2, 0]);

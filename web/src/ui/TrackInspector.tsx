@@ -95,6 +95,7 @@ export interface TrackInspectorProps {
   trackState?: ReaperTrackSnapshot | null;
   masterState?: ReaperMasterSnapshot | null;
   showQuickControls?: boolean;
+  initialTab?: 'fx' | 'sends';
   send?: (command: RigCommand) => void;
   request: RequestFn;
   close(): void;
@@ -113,11 +114,12 @@ export function TrackInspector({
   trackState = null,
   masterState = null,
   showQuickControls = false,
+  initialTab = 'fx',
   send,
   request,
   close,
 }: TrackInspectorProps) {
-  const [tab, setTab] = useState<'fx' | 'sends'>('fx');
+  const [tab, setTab] = useState<'fx' | 'sends'>(initialTab);
   const [fxList, setFxList] = useState<ReaperFxInfo[]>([]);
   const [fxLoading, setFxLoading] = useState(false);
   const [fxError, setFxError] = useState('');

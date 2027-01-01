@@ -15,6 +15,7 @@ import type {
   RigCommand,
 } from '../protocol';
 import { HoldButton } from './HoldButton';
+import { FxIcon, MuteIcon, RecIcon, SendsIcon, SoloIcon } from './icons';
 
 export type ReaperLayoutMode = 'desktop' | 'phone-landscape' | 'phone-portrait';
 
@@ -533,7 +534,7 @@ interface MasterProps {
   disabled: boolean;
   locked: boolean;
   send(command: RigCommand): void;
-  openInspector(track: number): void;
+  openInspector(track: number, tab?: 'fx' | 'sends'): void;
 }
 
 function ReaperMasterStrip({ master, compact, disabled, locked, send, openInspector }: MasterProps) {
@@ -581,11 +582,12 @@ function ReaperMasterStrip({ master, compact, disabled, locked, send, openInspec
         </div>
       ) : (
         <div class="reaper-strip-controls">
-          <div class="reaper-master-actions">
+          <div class="reaper-master-actions reaper-icon-row">
             <HoldButton
-              label="Mute"
+              label={<MuteIcon />}
               accessibleLabel="Mute, Master"
-              className="led strip-button mute"
+              title="Mute Master"
+              className="led strip-button mute reaper-icon-btn"
               led={master.mute ? 'on' : 'off'}
               pressed={master.mute}
               disabled={disabled || muteRule === 'blocked'}
@@ -594,13 +596,24 @@ function ReaperMasterStrip({ master, compact, disabled, locked, send, openInspec
             />
             <button
               type="button"
-              class="strip-button reaper-fx-btn"
+              class="strip-button reaper-fx-btn reaper-icon-btn"
               data-has-fx="true"
               disabled={disabled}
+              title="Master FX"
               aria-label="Open FX inspector for Master"
-              onClick={() => openInspector(0)}
+              onClick={() => openInspector(0, 'fx')}
             >
-              FX
+              <FxIcon />
+            </button>
+            <button
+              type="button"
+              class="strip-button reaper-sends-btn reaper-icon-btn"
+              disabled={disabled}
+              title="Master Hardware Outputs"
+              aria-label="Open Hardware Outputs for Master"
+              onClick={() => openInspector(0, 'sends')}
+            >
+              <SendsIcon />
             </button>
           </div>
           {locked && (
@@ -652,7 +665,7 @@ interface TrackStripProps {
   locked: boolean;
   send(command: RigCommand): void;
   toggleFolder(index: number): void;
-  openInspector(track: number): void;
+  openInspector(track: number, tab?: 'fx' | 'sends'): void;
 }
 
 const FOLDER_INDENTS_PX = [0, 26, 48, 68, 84];
@@ -776,33 +789,36 @@ function ReaperTrackStrip({
         <TrackStatusPills track={track} />
       ) : (
         <div class="reaper-strip-controls">
-          <div class="strip-buttons reaper-buttons">
+          <div class="strip-buttons reaper-buttons reaper-icon-row">
             <button
               type="button"
-              class="led strip-button rec"
+              class="led strip-button rec reaper-icon-btn"
               data-led={track.rec_arm ? 'on' : 'off'}
+              title="Record Arm"
               aria-label={`Rec, ${displayName}`}
               aria-pressed={track.rec_arm}
               disabled={btnBlocked}
               onClick={() => send({ type: 'reaper', action: { type: 'toggle_rec_arm', track: track.index } })}
             >
-              Rec
+              <RecIcon />
             </button>
             <button
               type="button"
-              class="led strip-button solo"
+              class="led strip-button solo reaper-icon-btn"
               data-led={track.solo ? 'on' : 'off'}
+              title="Solo"
               aria-label={`Solo, ${displayName}`}
               aria-pressed={track.solo}
               disabled={btnBlocked}
               onClick={() => send({ type: 'reaper', action: { type: 'toggle_solo', track: track.index } })}
             >
-              Solo
+              <SoloIcon />
             </button>
             <HoldButton
-              label="Mute"
+              label={<MuteIcon />}
               accessibleLabel={`Mute, ${displayName}`}
-              className="led strip-button mute"
+              title="Mute"
+              className="led strip-button mute reaper-icon-btn"
               led={track.mute ? 'on' : 'off'}
               pressed={track.mute}
               disabled={disabled || muteRule === 'blocked'}
@@ -811,13 +827,26 @@ function ReaperTrackStrip({
             />
             <button
               type="button"
-              class="strip-button reaper-fx-btn"
+              class="strip-button reaper-fx-btn reaper-icon-btn"
               data-has-fx={track.has_fx || undefined}
               disabled={disabled}
-              aria-label={`Open FX and Sends for ${displayName}`}
-              onClick={() => openInspector(track.index)}
+              title="FX"
+              aria-label={`Open FX for ${displayName}`}
+              onClick={() => openInspector(track.index, 'fx')}
             >
-              FX{track.send_count > 0 ? <small class="reaper-send-dot">{track.send_count}</small> : null}
+              <FxIcon />
+            </button>
+            <button
+              type="button"
+              class="strip-button reaper-sends-btn reaper-icon-btn"
+              data-has-sends={track.send_count > 0 || undefined}
+              disabled={disabled}
+              title="Sends and Hardware Outputs"
+              aria-label={`Open Sends for ${displayName}`}
+              onClick={() => openInspector(track.index, 'sends')}
+            >
+              <SendsIcon />
+              {track.send_count > 0 ? <small class="reaper-send-dot">{track.send_count}</small> : null}
             </button>
           </div>
 
@@ -852,7 +881,7 @@ interface PortraitProps {
   locked: boolean;
   send(command: RigCommand): void;
   toggleFolder(index: number): void;
-  openInspector(track: number): void;
+  openInspector(track: number, tab?: 'fx' | 'sends'): void;
 }
 
 function ReaperPortraitView({ snapshot, visible, disabled, locked, send, toggleFolder, openInspector }: PortraitProps) {
@@ -1060,7 +1089,7 @@ export interface ReaperDeckProps {
   locked: boolean;
   layout?: ReaperLayoutMode;
   send(command: RigCommand): void;
-  openInspector(track: number): void;
+  openInspector(track: number, tab?: 'fx' | 'sends'): void;
 }
 
 export function ReaperDeck({ snapshot, disabled, locked, layout: layoutOverride, send, openInspector }: ReaperDeckProps) {

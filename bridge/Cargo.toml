@@ -29,6 +29,9 @@ tower-http = { version = "0.6", features = ["fs"] }
 ureq = { version = "2", default-features = false, features = ["tls", "native-certs"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 

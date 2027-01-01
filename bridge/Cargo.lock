@@ -1351,6 +1351,7 @@ dependencies = [
  "midir",
  "mime_guess",
  "qrcode",
+ "raw-window-handle",
  "rust-embed",
  "self-replace",
  "serde",

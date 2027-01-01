@@ -73,17 +73,32 @@ local function edit_routing(label, apply)
   return applied and OK or fail('REAPER could not change routing')
 end
 
-local function add_route(track, dest, dst_chan, mode)
+local function inject_track_chunk_line(target, line)
+  local ok, chunk = reaper.GetTrackStateChunk(target, '', false)
+  if not ok or not chunk or not chunk:match('^<TRACK') then return false end
+  local head, tail = chunk:match('^([^\r\n]+\r?\n)(.*)$')
+  if not head then return false end
+  return reaper.SetTrackStateChunk(target, head .. line .. '\n' .. tail, false)
+end
+
+local function add_route(track, track_index, dest, dst_chan, mode)
   return edit_routing(dest and 'GigKrew: Add send' or 'GigKrew: Add hardware output', function()
-    local cat = dest and 0 or 1
-    local i = reaper.CreateTrackSend(track, dest)
+    if dest then
+      local line = string.format('AUXRECV %d %d 0 0 0 0 0 0 0 -1.000 0 -1', track_index - 1, mode)
+      return inject_track_chunk_line(dest, line)
+    end
+    local line = string.format('HWOUT %d %d 0 0 0 0 0 -1:U -1', dst_chan, mode)
+    if inject_track_chunk_line(track, line) then return true end
+    -- Master track fallback: mute immediately before clearing gain if state chunk is unavailable.
+    local i = reaper.CreateTrackSend(track, nil)
     if i < 0 then return false end
-    if reaper.SetTrackSendInfo_Value(track, cat, i, 'D_VOL', 0)
-      and reaper.SetTrackSendInfo_Value(track, cat, i, 'I_SENDMODE', mode)
-      and (dest or reaper.SetTrackSendInfo_Value(track, cat, i, 'I_DSTCHAN', dst_chan)) then
+    if reaper.SetTrackSendInfo_Value(track, 1, i, 'B_MUTE', 1)
+      and reaper.SetTrackSendInfo_Value(track, 1, i, 'D_VOL', 0)
+      and reaper.SetTrackSendInfo_Value(track, 1, i, 'I_SENDMODE', mode)
+      and reaper.SetTrackSendInfo_Value(track, 1, i, 'I_DSTCHAN', dst_chan) then
       return true
     end
-    reaper.RemoveTrackSend(track, cat, i)
+    reaper.RemoveTrackSend(track, 1, i)
     return false
   end)
 end
@@ -132,13 +147,13 @@ local function execute(command)
     if not valid_mode(mode) then return fail('Invalid send mode') end
     local dest = get_track(dest_index)
     if not dest then return fail('Destination track not found') end
-    return add_route(track, dest, nil, mode)
+    return add_route(track, track_index, dest, nil, mode)
   end
   if cmd == 'add_hw_output' then
     local chan, stereo, mode = index(3), index(4), index(5)
     if not valid_mode(mode) then return fail('Invalid send mode') end
     if not chan or (stereo ~= 0 and stereo ~= 1) or chan >= output_count() - stereo then return fail('Invalid hardware output') end
-    return add_route(track, nil, chan | (stereo == 0 and 1024 or 0), mode)
+    return add_route(track, track_index, nil, chan | (stereo == 0 and 1024 or 0), mode)
   end
   if cmd == 'set_send' or cmd == 'remove_send' then
     local cat, i = index(3), index(4)

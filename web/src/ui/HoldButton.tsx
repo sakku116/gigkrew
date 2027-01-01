@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { JSX } from 'preact';
+import type { ComponentChildren, JSX } from 'preact';
 import { HOLD_MS, holdConfirmed } from '../guard';
 
 interface Props {
-  label: string;
+  label: ComponentChildren;
   className?: string;
   accessibleLabel?: string;
+  title?: string;
   disabled?: boolean;
   pressed?: boolean;
   led?: string;
@@ -13,7 +14,7 @@ interface Props {
   action(): void;
 }
 
-export function HoldButton({ label, accessibleLabel = label, className, disabled, pressed, led, hold, action }: Props) {
+export function HoldButton({ label, accessibleLabel = typeof label === 'string' ? label : '', title, className, disabled, pressed, led, hold, action }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [holding, setHolding] = useState(false);
   function cancel() {
@@ -35,7 +36,7 @@ export function HoldButton({ label, accessibleLabel = label, className, disabled
     }, HOLD_MS);
   }
   return <button type="button" class={className} data-led={led} data-guard={hold ? 'hold' : undefined} data-holding={holding}
-    aria-label={hold ? `${accessibleLabel}, hold to confirm` : accessibleLabel} aria-pressed={pressed} disabled={disabled}
+    title={title} aria-label={hold ? `${accessibleLabel}, hold to confirm` : accessibleLabel} aria-pressed={pressed} disabled={disabled}
     onPointerDown={start} onPointerUp={cancel} onPointerCancel={cancel} onLostPointerCapture={cancel}
     onPointerMove={event => {
       if (!timer.current) return;
